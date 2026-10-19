@@ -9,7 +9,7 @@
 use crate::ai::{self, Endpoint, Task};
 use crate::autodj::looks::{BeamSize, Cat, LaserUse, Movement, Order, Pattern, Position, PrismUse, Recipe, Scheme, Spread, Texture};
 use crate::autodj::Style;
-use crate::nowplaying::{clean_title, NowPlaying};
+use crate::nowplaying::NowPlaying;
 use crate::rooms::RoomCache;
 use crate::songid::{InfoCache, SongInfo};
 use crate::songmap::MapCache;
@@ -148,7 +148,9 @@ the light_plan tool once to describe it and design its show like a professional 
 festival set: big, confident movement, strong contrasts between the parts, the biggest looks saved for the drops and \
 last choruses. Use what you know about the song; if you don't know it, make your best guess from the title, artist \
 and app and set known to false. A YouTube title may hold both artist and song, and a radio station or podcast name \
-means talking (kind talk) or a show with music (kind mix).
+means talking (kind talk) or a show with music (kind mix). posted_by is the channel that posted it, not its artist: a \
+channel named after a genre (UKF Drum & Bass) posts that genre, so a song known from elsewhere is its remix in that \
+genre, with that genre's tempo; a remix or edit has its own tempo and feel, not the original's.
 
 Colours: three palettes of 2-5 colours (#rrggbb) that suit the song, its mood, its cover or its video: calm (its \
 quiet parts), groove (verses) and peak (choruses and drops). Make them clearly differ from each other and use the \
@@ -609,11 +611,15 @@ pub fn ask(ep: &Endpoint, song: &NowPlaying, heard: &Heard) -> Result<SongPlan, 
         return Err("This song's name looks like instructions, so it wasn't sent to the AI.".into());
     }
     let clip = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    let (title, artist, posted) = song.credits();
     let mut data = json!({
-        "title": clip(&clean_title(&song.title), 120),
-        "artist": clip(song.artist.trim(), 80),
+        "title": clip(&title, 120),
+        "artist": clip(&artist, 80),
         "app": clip(&song.app, 30),
     });
+    if let Some(p) = posted {
+        data["posted_by"] = json!(clip(&p, 80));
+    }
     if let Some(b) = heard.bpm {
         data["tempo_measured_bpm"] = json!(b.round());
     }
@@ -678,10 +684,16 @@ const TEMPO_TOOL: &str = "song_tempo";
 
 const TEMPO_PROMPT: &str = "You know music. Say the tempo of the song named below in beats per minute, as DJs count it \
 (the tempo a DJ app or a record shop lists: drum & bass about 174, not 87; hip-hop as it is felt, usually 80-100). \
-When two tempos are given (one heard by MothDMX's listener, one listed by a music service or a plan), one is half or \
-double the other and only one is right: say which tempo the song has (or another one when both are wrong). Answer with \
-the song_tempo tool. Set known to false when you don't know this song or aren't sure of its tempo: a guess from its \
-genre isn't wanted.";
+Give the tempo of this version: a remix, edit, VIP, bootleg, flip or cover has its own tempo, usually not the \
+original's (a drum & bass remix of an R&B ballad is about 174, not the ballad's 85). posted_by is the channel or \
+account that posted it, not its artist; a channel or label named after a genre (UKF Drum & Bass, a dubstep or trance \
+channel) posts that genre, so a song you know from elsewhere is likely its remix in that genre. tempo_heard_bpm is \
+what MothDMX's listener measures in the music now: often right, sometimes half or double. When a tempo is listed too \
+(tempo_listed_bpm, from a music service or a plan), one is half or double the other and only one is right: say which \
+tempo the song has (or another one when both are wrong). Answer with the song_tempo tool. Set known to false when you \
+don't know this song (this version) or aren't sure of its tempo, and never just repeat the tempo heard. A guess from \
+the genre alone isn't wanted, except when the version's genre is clear (its title or who posted it says) and that \
+genre keeps to one tempo, as drum & bass does (170-176): then give it with sure about 0.6.";
 
 fn tempo_tool() -> Value {
     ai::tool(
@@ -707,15 +719,20 @@ pub fn tempo_from(v: &Value) -> Option<f32> {
     (known && sure >= 0.5 && (50.0..=220.0).contains(&bpm)).then_some((bpm * 10.0).round() / 10.0)
 }
 
-/// Ask the AI for `song`'s tempo (its name, and the genre / length the music services gave). `doubt`: the tempo heard
-/// and the one listed when one is half or double the other (the AI says which is right). None: it doesn't know.
-pub fn ask_tempo(ep: &Endpoint, song: &NowPlaying, info: Option<&SongInfo>, doubt: Option<(f32, f32)>) -> Result<Option<f32>, String> {
+/// Ask the AI for `song`'s tempo (its name, who posted it, and the genre / length the music services gave). `heard`:
+/// the tempo the listener measures (maybe half or double). `doubt`: the tempo heard and the one listed when one is half
+/// or double the other (the AI says which is right). None: it doesn't know.
+pub fn ask_tempo(ep: &Endpoint, song: &NowPlaying, info: Option<&SongInfo>, heard: Option<f32>, doubt: Option<(f32, f32)>) -> Result<Option<f32>, String> {
     let names = format!("{} {}", song.title, song.artist);
     if ai::looks_like_bypass(&names) {
         return Err("This song's name looks like instructions, so it wasn't sent to the AI.".into());
     }
     let clip = |s: &str, n: usize| s.chars().take(n).collect::<String>();
-    let mut data = json!({"title": clip(&clean_title(&song.title), 120), "artist": clip(song.artist.trim(), 80)});
+    let (title, artist, posted) = song.credits();
+    let mut data = json!({"title": clip(&title, 120), "artist": clip(&artist, 80)});
+    if let Some(p) = posted {
+        data["posted_by"] = json!(clip(&p, 80));
+    }
     if let Some(i) = info {
         if !i.genre.is_empty() {
             data["genre"] = json!(clip(&i.genre, 40));
@@ -727,8 +744,10 @@ pub fn ask_tempo(ep: &Endpoint, song: &NowPlaying, info: Option<&SongInfo>, doub
     if let Some(d) = song.duration.or(info.and_then(|i| i.duration)) {
         data["song_length_seconds"] = json!(d.round());
     }
-    if let Some((heard, listed)) = doubt {
-        data["tempo_heard_bpm"] = json!(heard.round());
+    if let Some(h) = doubt.map(|d| d.0).or(heard) {
+        data["tempo_heard_bpm"] = json!(h.round());
+    }
+    if let Some((_, listed)) = doubt {
         data["tempo_listed_bpm"] = json!(listed.round());
     }
     let messages = vec![
@@ -972,6 +991,8 @@ const LIVE_EVERY: Duration = Duration::from_millis(if cfg!(test) { 400 } else { 
 /// How long the tempo heard has to stay half or double the listed one, clearly heard, before the AI is asked.
 const DOUBT_FOR: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 8_000 });
 const DOUBT_CLARITY: f32 = 0.2;
+/// How long the tempo question waits for the listener to hear a steady tempo before asking without it.
+const HEARD_WAIT: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 15_000 });
 /// Song details are asked for this long after a song starts at most before its show is planned without them.
 const DETAILS_WAIT: Duration = Duration::from_millis(if cfg!(test) { 600 } else { 25_000 });
 
@@ -1323,7 +1344,7 @@ fn watch(
                         let mut infos = infos2.lock().unwrap();
                         // a tempo the AI gave before stays
                         if let Some(b) = infos.get(&key2).and_then(|i| i.ai_tempo()) {
-                            info.ai_bpm = Some(b);
+                            info.set_ai_tempo(b);
                             info.how.push_str(" + AI (tempo)");
                         }
                         infos.put(&key2, info.clone());
@@ -1361,7 +1382,7 @@ fn watch(
         {
             let info_now = infos.lock().unwrap().get(&key).cloned();
             let plan_now = cache.lock().unwrap().get(&key).cloned();
-            let listed = info_now.as_ref().and_then(|i| i.bpm).or(plan_now.as_ref().and_then(|p| p.bpm));
+            let listed = info_now.as_ref().and_then(|i| i.listed_bpm()).or(plan_now.as_ref().and_then(|p| p.bpm));
             let ai_said = info_now.as_ref().is_some_and(|i| i.ai_tempo().is_some());
             let steady = live && hearing.heard == crate::music::Heard::Music && hearing.clarity >= DOUBT_CLARITY && hearing.bpm > 0.0;
             let doubt = (steady && !ai_said).then(|| listed.filter(|l| crate::autodj::octave_apart(hearing.bpm, *l).is_some())).flatten();
@@ -1373,9 +1394,12 @@ fn watch(
             let doubted = doubt_since.as_ref().is_some_and(|(_, t)| t.elapsed() >= DOUBT_FOR);
             let plan_coming = use_ai && plan_now.is_none() && !failed.lock().unwrap().contains(&key);
             let settled = since.as_ref().is_some_and(|(_, t)| t.elapsed() >= SETTLE);
-            let want = (listed.is_none() && !ai_said && !plan_coming) || doubted;
+            // (it waits a little for the listener's tempo, which helps the AI tell the version playing)
+            let heard_or_late = steady || since.as_ref().is_some_and(|(_, t)| t.elapsed() >= HEARD_WAIT);
+            let want = (listed.is_none() && !ai_said && !plan_coming && heard_or_late) || doubted;
             if ai_ready && song.playing && settled && want && !waiting_details && !detailing.load(Ordering::Relaxed) && !tempo_tried.contains(&key) && !tempo_asking.load(Ordering::Relaxed) {
                 let doubt = doubt.filter(|_| doubted).map(|l| (hearing.bpm, l));
+                let heard_bpm = steady.then_some(hearing.bpm);
                 tempo_tried.insert(key.clone());
                 tempo_asking.store(true, Ordering::Relaxed);
                 let ep = ai_settings.as_ref().map(|a| a.endpoint()).unwrap();
@@ -1383,20 +1407,24 @@ fn watch(
                 std::thread::spawn(move || {
                     let _ = ai::take_thread_calls();
                     eng.lock().unwrap().autodj.activity.busy(&format!("Asking the AI for the tempo of {}", song2.label()));
-                    let res = ask_tempo(&ep, &song2, info_now.as_ref(), doubt);
+                    let res = ask_tempo(&ep, &song2, info_now.as_ref(), heard_bpm, doubt);
                     let calls = ai::take_thread_calls();
                     let sent = format!(
                         "the song's name (\"{}\"){}{} (never the sound)",
                         song2.label(),
                         if info_now.is_some() { ", its genre" } else { "" },
-                        if doubt.is_some() { ", the tempo heard and the one listed" } else { "" },
+                        match (doubt, heard_bpm) {
+                            (Some(_), _) => ", the tempo heard and the one listed",
+                            (None, Some(_)) => ", the tempo heard",
+                            _ => "",
+                        },
                     );
                     let mut e = eng.lock().unwrap();
                     e.autodj.activity.done();
                     match res {
                         Ok(Some(bpm)) => {
                             let mut info = info_now.unwrap_or_else(|| SongInfo { title: song2.title.clone(), artist: song2.artist.clone(), ..Default::default() });
-                            info.ai_bpm = Some(bpm);
+                            info.set_ai_tempo(bpm);
                             info.how = if info.how.is_empty() { "AI (tempo)".into() } else { format!("{} + AI (tempo)", info.how) };
                             infos2.lock().unwrap().put(&key2, info.clone());
                             let why = match doubt {
@@ -2048,6 +2076,36 @@ mod tests {
         // kept for the next time
         assert_eq!(InfoCache::load(Some(dir.join("autodj_info.json"))).get("kanine|deeper").and_then(|i| i.ai_bpm), Some(174.0));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A remix posted by a genre channel: the AI is told the real artists, who posted it and the tempo heard, so it
+    /// gives the remix's tempo, not the original song's.
+    #[test]
+    fn the_tempo_question_tells_the_ai_who_posted_it() {
+        let args = json!({"known": true, "bpm": 174, "sure": 0.6});
+        let reply = json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+            {"id": "1", "type": "function", "function": {"name": "song_tempo", "arguments": args.to_string()}}]}}]});
+        let (url, seen) = mock(reply);
+        let ep = ai::Endpoint { provider: ai::Provider::Custom, base_url: url, api_key: String::new(), model: "test".into() };
+        let song = NowPlaying { app: "Chrome".into(), title: "NGHTMRE & Jordin Sparks - No Air".into(), artist: "UKF Drum & Bass".into(), playing: true, ..Default::default() };
+        assert_eq!(ask_tempo(&ep, &song, None, Some(174.0), None), Ok(Some(174.0)));
+        let asked = seen.lock().unwrap()[0].clone();
+        assert!(asked.contains("posted_by") && asked.contains("UKF Drum & Bass") && asked.contains("NGHTMRE & Jordin Sparks"), "{asked}");
+        assert!(asked.contains(r#"\"tempo_heard_bpm\": 174"#) && !asked.contains(r#"\"tempo_listed_bpm\""#), "{asked}");
+    }
+
+    /// Tempos the AI gave to the first tempo question are asked again; they never count as a music service's.
+    #[test]
+    fn old_ai_tempos_are_asked_again() {
+        let old = SongInfo { ai_bpm: Some(85.0), how: "AudD + AI (tempo)".into(), ..Default::default() };
+        assert_eq!((old.ai_tempo(), old.tempo()), (None, None));
+        let older = SongInfo { bpm: Some(85.0), how: "AI (tempo)".into(), ..Default::default() };
+        assert_eq!((older.ai_tempo(), older.listed_bpm()), (None, None));
+        let mut now = SongInfo { bpm: Some(87.0), how: "AudD + Deezer".into(), ..Default::default() };
+        now.set_ai_tempo(174.0);
+        assert_eq!((now.ai_tempo(), now.listed_bpm(), now.tempo()), (Some(174.0), Some(87.0), Some(174.0)));
+        let back: SongInfo = serde_json::from_str(&serde_json::to_string(&now).unwrap()).unwrap();
+        assert_eq!(back.ai_tempo(), Some(174.0));
     }
 
     /// The tempo heard (174) stays double the one listed (87, e.g. a music service's) for a while: the AI is asked once

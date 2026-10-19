@@ -52,6 +52,37 @@ impl NowPlaying {
         let a = a.trim_end_matches(" - topic").trim_end_matches("vevo").trim().to_string();
         format!("{a}|{t}")
     }
+
+    /// Who made it, what it is called and who posted it, for the AI: a video titled "NGHTMRE & Jordin Sparks - No Air"
+    /// posted by "UKF Drum & Bass" is "No Air" by NGHTMRE & Jordin Sparks, posted by a channel (which often says the
+    /// version: a drum & bass channel posts drum & bass). Music players name the artist themselves: their "Song - 2019
+    /// Remaster" stays as it is.
+    pub fn credits(&self) -> (String, String, Option<String>) {
+        const PLAYERS: [&str; 9] = ["Spotify", "Apple Music", "iTunes", "TIDAL", "Deezer", "Amazon Music", "Media Player", "Heard", "Typed in"];
+        let title = clean_title(&self.title);
+        let artist = self.artist.trim();
+        let split = title.split_once(" - ").or_else(|| title.split_once(" – ")).map(|(a, b)| (a.trim(), b.trim()));
+        let split = split.filter(|(a, b)| !a.is_empty() && !b.is_empty() && !version_label(b) && !PLAYERS.contains(&self.app.as_str()));
+        let Some((left, right)) = split else {
+            return (title.clone(), artist.to_string(), None);
+        };
+        // the artist's own channel ("TheKillersVEVO", "Artist - Topic") names the artist; any other posted it
+        let squash = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+        let own = squash(artist.trim_end_matches(" - Topic"));
+        let (own, named) = (own.trim_end_matches("vevo"), squash(left));
+        let posted = (!own.is_empty() && !named.contains(own) && !own.contains(&named)).then(|| artist.to_string());
+        (right.to_string(), left.to_string(), posted)
+    }
+}
+
+/// "2019 Remaster", "Radio Edit", "Extended Mix": the part after a player's " - " that names the version, not the song.
+fn version_label(s: &str) -> bool {
+    const WORDS: [&str; 15] = [
+        "remaster", "edit", "version", "mix", "live", "mono", "stereo", "acoustic", "instrumental", "demo", "bonus", "single", "from ",
+        "soundtrack", "session",
+    ];
+    let low = s.to_lowercase();
+    !low.contains('(') && !low.contains('[') && WORDS.iter().any(|w| low.contains(w))
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -219,6 +250,22 @@ mod tests {
         assert_eq!(a.key(), "the killers|mr. brightside");
         assert_eq!(b.key(), "thekillers|mr. brightside");
         assert_eq!(NowPlaying::typed("Mr. Brightside - The Killers").unwrap().key(), a.key());
+    }
+
+    /// A video's title names the artist and song; the channel that posted it is kept apart, not taken for the artist.
+    #[test]
+    fn the_artist_comes_from_a_video_title() {
+        let np = |title: &str, artist: &str| NowPlaying { app: "Chrome".into(), title: title.into(), artist: artist.into(), ..Default::default() };
+        let c = np("NGHTMRE & Jordin Sparks - No Air", "UKF Drum & Bass").credits();
+        assert_eq!(c, ("No Air".into(), "NGHTMRE & Jordin Sparks".into(), Some("UKF Drum & Bass".into())));
+        // the artist's own channel
+        let c = np("The Killers - Mr. Brightside (Official Music Video)", "TheKillersVEVO").credits();
+        assert_eq!(c, ("Mr. Brightside".into(), "The Killers".into(), None));
+        // a player's own version label, and a title with no artist in it
+        let c = NowPlaying { app: "Spotify".into(), title: "Mr. Brightside - 2019 Remaster".into(), artist: "The Killers".into(), ..Default::default() }.credits();
+        assert_eq!(c, ("Mr. Brightside - 2019 Remaster".into(), "The Killers".into(), None));
+        assert_eq!(np("Strobe", "deadmau5").credits(), ("Strobe".into(), "deadmau5".into(), None));
+        assert_eq!(np("Artist - Song (Extended Mix)", "").credits(), ("Song (Extended Mix)".into(), "Artist".into(), None));
     }
 
     #[test]

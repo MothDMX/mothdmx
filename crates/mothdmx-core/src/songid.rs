@@ -169,17 +169,38 @@ pub struct SongInfo {
     /// heard is half or double the one known; it settles which the song has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ai_bpm: Option<f32>,
+    /// Which question `ai_bpm` answered (`AI_TEMPO_VERSION`): answers to an older one are asked again.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ai_v: u8,
 }
 
+fn is_zero(v: &u8) -> bool {
+    *v == 0
+}
+
+/// The tempo question's version: 1 sends who posted the song apart from its artist, the tempo heard, and asks for the
+/// remix's tempo (the first question took a drum & bass remix posted by a channel for the original ballad).
+pub const AI_TEMPO_VERSION: u8 = 1;
+
 impl SongInfo {
-    /// The AI's tempo for the song (details kept by an older version held it in `bpm`).
+    /// The AI's tempo for the song, when it answered the current question.
     pub fn ai_tempo(&self) -> Option<f32> {
-        self.ai_bpm.or(self.bpm.filter(|_| self.how.ends_with("AI (tempo)")))
+        self.ai_bpm.filter(|_| self.ai_v >= AI_TEMPO_VERSION)
+    }
+
+    /// Keep the tempo the AI gave (to the current question).
+    pub fn set_ai_tempo(&mut self, bpm: f32) {
+        (self.ai_bpm, self.ai_v) = (Some(bpm), AI_TEMPO_VERSION);
+    }
+
+    /// The tempo a music service listed (Deezer's). Details kept by an older version held the AI's tempo there.
+    pub fn listed_bpm(&self) -> Option<f32> {
+        self.bpm.filter(|_| self.ai_bpm.is_some() || !self.how.ends_with("AI (tempo)"))
     }
 
     /// The song's tempo: the AI's when it gave one, else the music services'.
     pub fn tempo(&self) -> Option<f32> {
-        self.ai_tempo().or(self.bpm)
+        self.ai_tempo().or(self.listed_bpm())
     }
 
     pub fn from_recognised(r: &Recognised) -> SongInfo {
@@ -194,6 +215,7 @@ impl SongInfo {
             duration: r.duration,
             how: if r.bpm.is_some() { format!("{} + Deezer", r.how) } else { r.how.clone() },
             ai_bpm: None,
+            ai_v: 0,
         }
     }
 

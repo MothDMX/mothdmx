@@ -1232,7 +1232,7 @@ impl AutoDj {
             return self.music_hint;
         }
         let ai = self.info.as_ref().and_then(|i| i.ai_tempo());
-        ai.or(self.plan.as_ref().and_then(|p| p.bpm)).or_else(|| self.info.as_ref().and_then(|i| i.bpm))
+        ai.or(self.plan.as_ref().and_then(|p| p.bpm)).or_else(|| self.info.as_ref().and_then(|i| i.listed_bpm()))
     }
 
     /// What plays now (None: nothing it knows of). A new song gets new colours at the next bar, and its plan when it
@@ -4083,7 +4083,7 @@ mod tests {
         assert_eq!(octave_apart(116.0, 174.0), None, "two thirds: not an octave");
         assert_eq!(octave_apart(0.0, 174.0), None);
 
-        let info = |deezer: Option<f32>, ai: Option<f32>| Some(crate::songid::SongInfo { bpm: deezer, ai_bpm: ai, ..Default::default() });
+        let info = |deezer: Option<f32>, ai: Option<f32>| Some(crate::songid::SongInfo { bpm: deezer, ai_bpm: ai, ai_v: crate::songid::AI_TEMPO_VERSION, ..Default::default() });
         let (mut e, _, _, _) = rig();
         e.start_autodj();
         // only a music service says 174: the listener's 87 stands
