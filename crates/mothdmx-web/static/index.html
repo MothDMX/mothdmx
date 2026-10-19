@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1114">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>MothDMX Remote</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" href="/icon.png">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 6h8l12 20H2z" fill="var(--accent)" opacity=".35"/><circle cx="10" cy="7" r="5" fill="var(--accent)"/></svg>
+    <span>MothDMX</span>
+    <span id="conn" class="conn" title="Connection">Connecting</span>
+  </div>
+  <div class="quick">
+    <button class="qbtn look" data-ui="theme" aria-label="Dark, light or show mode" title="Dark, light or show mode (red, for a dark room)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="currentColor"/></svg></button>
+    <span class="mini" id="mini-master">Master <b data-text="master_pct" data-suffix="%">–</b></span>
+    <button class="qbtn freeze" data-toggle="freeze|freeze|on" aria-label="Freeze">Freeze</button>
+    <button class="qbtn bo" data-toggle="blackout|blackout|on" aria-label="Blackout">Blackout</button>
+  </div>
+</header>
+
+<nav class="rail" id="nav" aria-label="Sections"></nav>
+
+<main id="view" tabindex="-1"></main>
+
+<div class="sheet" id="more" hidden>
+  <div class="sheet-card" role="dialog" aria-label="More sections">
+    <div class="sheet-grid" id="more-grid"></div>
+  </div>
+</div>
+
+<div class="modal" id="pin" hidden>
+  <form class="modal-card" id="pin-form">
+    <h2>Enter PIN</h2>
+    <p>This controller is protected. Ask the operator for the PIN set in Setup → External Control.</p>
+    <input id="pin-input" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">
+    <button class="btn primary" type="submit">Unlock</button>
+  </form>
+</div>
+
+<div class="modal" id="dialog" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+<script src="/scenes.js"></script>
+<script src="/look.js"></script>
+<script src="/setup.js"></script>
+<script src="/dj.js"></script>
+</body>
+</html>

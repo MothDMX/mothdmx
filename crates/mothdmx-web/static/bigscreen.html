@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050810">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="referrer" content="no-referrer">
+<title>MothDMX Auto DJ</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/bigscreen.css">
+<link rel="modulepreload" href="/vendor/three-0.186.1.min.js">
+</head>
+<body>
+<div id="page">
+  <div class="glow" id="glow-a"></div>
+  <div class="glow" id="glow-b"></div>
+  <div id="topline"></div>
+
+  <header id="top">
+    <div class="brand">
+      <img src="/icon.png" alt="">
+      <div><b>MothDMX</b><span id="loc">Auto DJ</span></div>
+    </div>
+    <div class="song">
+      <div class="caps cap" id="song-cap"></div>
+      <div class="title" id="song-title"></div>
+      <div class="sub" id="song-sub"></div>
+      <div class="idle" id="idle">Connecting…</div>
+    </div>
+    <div class="air" id="air">
+      <div class="caps air-label" id="air-label">Auto DJ off</div>
+      <div class="air-time" id="air-time"></div>
+      <span class="air-dot" id="air-dot"></span>
+    </div>
+  </header>
+
+  <main id="mid">
+    <section id="stage">
+      <canvas id="gl"></canvas>
+      <div class="shade top"></div>
+      <div class="shade bottom"></div>
+      <div id="look">
+        <div class="caps small-label">The look</div>
+        <div class="look-name" id="look-name"></div>
+        <div class="look-row" id="look-row"></div>
+        <div class="look-why" id="look-why"></div>
+      </div>
+      <div id="hears"></div>
+      <div id="moment"></div>
+      <div id="flash"></div>
+      <div class="foot" id="shot"></div>
+      <div class="foot" id="totals"></div>
+      <div id="off" hidden>
+        <div class="off-title">The Auto DJ is off</div>
+        <div class="off-sub">Start it, then play some music</div>
+        <button id="start" type="button">▶&nbsp; Start Auto DJ</button>
+      </div>
+      <div id="notice" hidden></div>
+    </section>
+
+    <aside id="side">
+      <section class="card" id="card-tempo">
+        <div class="card-head"><span class="caps">Tempo &amp; energy</span></div>
+        <div class="tempo">
+          <div class="bpm-box">
+            <div><b id="bpm">--</b><span class="bpm-unit">BPM</span></div>
+            <div class="beats"><i></i><i></i><i></i><i></i><span id="tempo-note"></span></div>
+          </div>
+          <canvas id="dial"></canvas>
+        </div>
+      </section>
+      <section class="card" id="card-listen">
+        <div class="card-head"><span class="caps">Listening</span><span class="note" id="listen-src"></span></div>
+        <div class="pills" id="heard"></div>
+        <div class="bands" id="bands"></div>
+      </section>
+      <section class="card" id="card-song">
+        <div class="card-head"><span class="caps">The song</span><span class="note" id="song-time"></span></div>
+        <div id="song-body"></div>
+      </section>
+      <section class="card" id="card-ai">
+        <div class="card-head"><span class="caps">AI at work</span><span class="note" id="ai-totals"></span></div>
+        <div id="ai-body"></div>
+      </section>
+    </aside>
+  </main>
+
+  <footer id="board"><canvas id="wave"></canvas></footer>
+</div>
+
+<nav id="rail" hidden aria-label="Touch controls">
+  <div id="rail-buttons"></div>
+  <button type="button" id="rail-release" class="release"><b>Let go</b><span id="rail-on">Nothing on</span></button>
+</nav>
+<div id="fly" hidden role="dialog" aria-labelledby="fly-title">
+  <div class="fly-head">
+    <div><b id="fly-title"></b><span id="fly-note"></span></div>
+    <button type="button" id="fly-close" aria-label="Close">×</button>
+  </div>
+  <div id="fly-body"></div>
+</div>
+
+<div id="controls">
+  <button type="button" id="btn-touch" title="Blackout, strobe, colours and patterns over every light, down the right side">Touch controls</button>
+  <button type="button" id="btn-full">Full screen</button>
+  <button type="button" id="btn-quality" title="How much the 3D view asks of this computer's graphics">Quality: Auto</button>
+  <a href="/" id="btn-remote">Web remote</a>
+  <span class="keys">← → change the view · C touch controls</span>
+</div>
+
+<div class="modal" id="pin" hidden>
+  <form class="modal-card" id="pin-form">
+    <h2>Enter PIN</h2>
+    <p>This MothDMX is protected. Ask the person running it for the PIN set in Setup → Remote control.</p>
+    <input id="pin-input" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">
+    <button type="submit">Unlock</button>
+    <p class="err" id="pin-err"></p>
+  </form>
+</div>
+
+<noscript><div class="nojs">The big screen needs JavaScript.</div></noscript>
+<script type="module" src="/bigscreen.js"></script>
+</body>
+</html>

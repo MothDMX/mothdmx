@@ -1,0 +1,22 @@
+[package]
+name = "mothdmx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MothDMX: FreeStyler-inspired open source DMX software, partly compatible with FreeStyler"
+
+
+[dependencies]
+mothdmx-core = { path = "../mothdmx-core" }
+mothdmx-web = { path = "../mothdmx-web" }
+qrcode = { version = "0.14", default-features = false }
+anyhow.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+image = { version = "0.25", default-features = false, features = ["gif", "bmp", "png", "jpeg", "ico"] }
+arboard = "3"  # "Paste picture" in the AI helper (clipboard images)
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "persistence"] }
+
+[target.'cfg(windows)'.dependencies]
+# Setup → Screen: the monitors, their names, scaling and touch panels
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_Devices_Display", "Win32_UI_Controls", "Win32_UI_Input_Pointer"] }

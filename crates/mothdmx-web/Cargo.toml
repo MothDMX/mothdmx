@@ -1,0 +1,17 @@
+[package]
+name = "mothdmx-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Built-in web server: REST/WebSocket API and responsive web UI for MothDMX"
+
+[dependencies]
+mothdmx-core = { path = "../mothdmx-core" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+axum = { version = "0.7", features = ["ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+
+[build-dependencies]
+flate2 = "1"

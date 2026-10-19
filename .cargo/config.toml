@@ -1,0 +1,6 @@
+# Cross-compiling the Windows build from Linux/WSL uses llvm-mingw:
+#   rustup target add x86_64-pc-windows-gnullvm
+#   cargo build --release --target x86_64-pc-windows-gnullvm
+# Set the linker path via env (CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER) or edit below.
+[target.x86_64-pc-windows-gnullvm]
+linker = "x86_64-w64-mingw32-clang"

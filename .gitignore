@@ -1,0 +1,51 @@
+# Build output
+target/
+node_modules/
+
+# Secrets and keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.jks
+*.keystore
+*.secret
+secrets/
+secret.key
+credentials.json
+id_rsa*
+id_ed25519*
+
+# MothDMX settings and data from test runs (may hold encrypted API keys)
+mothdmx.json
+autodj_*.json
+My_Gobos/
+My_Custom_Fixtures/
+*.json.bak
+
+# Editors and IDEs
+.vscode/
+.idea/
+*.code-workspace
+*.swp
+*.swo
+*~
+.fleet/
+.zed/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs, recordings and scratch files
+*.log
+*.f32
+*.ppm
+scratch/
+tmp/
