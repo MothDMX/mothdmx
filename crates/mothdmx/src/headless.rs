@@ -117,7 +117,7 @@ impl Headless {
     }
 
     /// Before another location comes: unsaved changes saved, dropped or held back (`UNSAVED`: the remote asks).
-    fn leave(&self, how: IfUnsaved) -> Result<(), String> {
+    pub fn leave(&self, how: IfUnsaved) -> Result<(), String> {
         // (looked at now, not a second ago)
         self.saved.lock().unwrap().1 = None;
         let autosave = self.engine.lock().unwrap().show.settings.autosave_on_exit;

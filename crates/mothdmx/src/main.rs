@@ -11,6 +11,7 @@ mod config;
 mod demo;
 mod headless;
 mod ui;
+mod updating;
 
 use mothdmx_core::engine::Engine;
 use mothdmx_core::output::InterfaceConfig;
@@ -107,11 +108,11 @@ fn parse_args() -> anyhow::Result<Options> {
             // the new version, started by the copy it replaced: wait until that one has let go of the interface and ports
             "--after-update" => {
                 if let Some(pid) = args.next().and_then(|p| p.parse().ok()) {
-                    ui::wait_for_previous(pid);
+                    updating::wait_for(pid);
                 }
                 o.updated = true;
             }
-            "--check-update" | "--update" => std::process::exit(ui::update_from_command_line(a == "--update")),
+            "--check-update" | "--update" => std::process::exit(updating::from_command_line(a == "--update")),
             "--screens" => {
                 ui::screens::print_list();
                 std::process::exit(0);
@@ -131,6 +132,8 @@ fn parse_args() -> anyhow::Result<Options> {
 fn main() -> anyhow::Result<()> {
     let mut opts = parse_args()?;
     mothdmx_core::secret::set_key_dir(config::data_dir());
+    // Update: looking for new versions (the window, the web remote and headless MothDMX share it)
+    let updater = updating::start();
     let cfg = config::AppConfig::load();
     // Which location to open: --show, else --demo, else the last location.
     let mut show = match &opts.show {
@@ -221,6 +224,7 @@ fn main() -> anyhow::Result<()> {
     if let Err(e) = mothdmx_core::sendmessage::spawn(rt.engine.clone()) {
         eprintln!("SendMessage window unavailable: {e}");
     }
+    let mut headless_host: Option<std::sync::Arc<headless::Headless>> = None;
     if let Some((port, pin)) = web {
         // the big screen in the browser says which location this is (the window keeps it up to date) and shows the
         // gobos' pictures from the fixture library, as the 3D stage does
@@ -235,7 +239,9 @@ fn main() -> anyhow::Result<()> {
         let host: std::sync::Arc<dyn mothdmx_web::Host> = if opts.headless {
             // (a location that couldn't be opened is never saved over)
             let path = opts.show.clone().filter(|_| opts.load_error.is_none());
-            headless::Headless::new(&rt, opts.fixtures_dir.clone(), path, opts.base_settings.clone(), opts.cli.clone())
+            let h = headless::Headless::new(&rt, opts.fixtures_dir.clone(), path, opts.base_settings.clone(), opts.cli.clone());
+            headless_host = Some(h.clone());
+            h
         } else {
             ui::remote_host(config::data_dir().join(mothdmx_core::custom::FOLDER))
         };
@@ -252,10 +258,36 @@ fn main() -> anyhow::Result<()> {
     }
     eprintln!("output: {}", rt.output_name());
     if opts.headless {
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(5));
-            let st = rt.output_status();
-            eprintln!("frames sent: {}  {}", st.frames_sent, st.last_error.unwrap_or_default());
+        let mut restart_tried = false;
+        for n in 1u64.. {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            if n % 5 == 0 {
+                let st = rt.output_status();
+                eprintln!("frames sent: {}  {}", st.frames_sent, st.last_error.unwrap_or_default());
+            }
+            updater.tick();
+            if let Err(e) = updating::keep_settings(&updater) {
+                updater.problem(e);
+            }
+            // a new version put in place from the remote: keep the location as the remote said, then start it
+            let Some(done) = updater.view().ready.filter(|_| !restart_tried) else { continue };
+            restart_tried = true;
+            let how = match updater.leave() {
+                // nobody to ask here: changes are kept
+                mothdmx_core::update::Leave::Discard => mothdmx_web::IfUnsaved::Discard,
+                _ => mothdmx_web::IfUnsaved::Save,
+            };
+            let left = headless_host.as_ref().map_or(Ok(()), |h| h.leave(how));
+            match left.map_err(|e| format!("the location couldn't be saved: {e}")).and_then(|()| {
+                rt.stop_autodj();
+                updating::relaunch(&done.program).map_err(|e| format!("the new version couldn't be started: {e}"))
+            }) {
+                Ok(()) => {
+                    eprintln!("starting the new version");
+                    std::process::exit(0);
+                }
+                Err(e) => updater.problem(format!("The new version is in place, but {e}. Start MothDMX again to use it.")),
+            }
         }
     }
     ui::run(rt, opts)

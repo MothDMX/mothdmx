@@ -138,8 +138,65 @@ function shareCard(s) {
       <label class="btn">Open a shared setup…<input type="file" id="sh-file" accept=".mothsetup" hidden></label></div></section>`;
 }
 
+// ------------------------------------------------------------------ Update: a new version from GitHub
+const UP = { info: null, infoFor: null, from: null };
+
+DERIVE.push((s) => {
+  const u = s.update;
+  if (!u) return;
+  const mb = (b) => (b / 1e6).toFixed(1);
+  u.frac = u.total ? Math.min(1, u.got / u.total) : 0;
+  u.text = u.phase === 'fetching' ? (u.total && u.got >= u.total ? 'Putting the new version in place…' : `Fetching the new version: ${mb(u.got)} of ${mb(u.total)} MB`) : '';
+  // back after an update: say what this is now
+  if (UP.from && u.built_from && u.built_from !== UP.from) { toast(`MothDMX is updated: this is ${u.built_from}`); UP.from = null; UP.info = null; }
+});
+
+function updateCard(s) {
+  const u = s.update;
+  if (!u) return '';
+  const f = u.found;
+  // the list of changes comes with GET /api/update, once per version found
+  if (f && f.status === 'available' && UP.infoFor !== f.commit) { UP.infoFor = f.commit; fetchJson('update').then((r) => { UP.info = r; S.lastKey = ''; render(); }); }
+  const changes = (UP.info && UP.info.found && UP.info.found.commit === (f && f.commit) && UP.info.found.changes) || [];
+  const more = UP.info && UP.info.found ? UP.info.found.more : 0;
+  let body;
+  if (u.phase === 'checking') body = '<p class="small">Looking on GitHub…</p>';
+  else if (u.phase === 'fetching') body = '<p class="small" data-text="update.text"></p><div class="progress"><i data-w="update.frac"></i></div><p class="small muted" style="margin:0">MothDMX starts again by itself when this is done.</p>';
+  else if (u.phase === 'ready') body = '<p class="small"><b>The new version is in place.</b> MothDMX is starting again: the remote comes back by itself in a few seconds.</p>';
+  else if (f && f.status === 'available') {
+    body = `<p class="small" style="margin:0"><b>A new version is ready</b> · ${esc(f.commit)} · published ${esc(f.published)}</p>
+      ${changes.length ? `<ul class="small" style="margin:0;padding-left:18px">${changes.map((c) => `<li>${esc(c)}</li>`).join('')}${more ? `<li class="muted">…and ${more} more</li>` : ''}</ul>` : ''}
+      <button class="btn primary" data-ui="up-now" ${f.can_install ? '' : 'disabled'}>Update now</button>
+      <p class="small muted" style="margin:0">${f.can_install ? 'MothDMX swaps itself for the new version and starts again on the same location. The lights pause for a few seconds.' : 'The new version has no download for that computer (there is one for Windows, 64-bit).'}</p>`;
+  } else if (f && f.status === 'up_to_date') body = `<p class="small">You have the newest version (published ${esc(f.published)}).</p>`;
+  else if (f && f.status === 'newer') body = `<p class="small">This copy is newer than the one on GitHub (${esc(f.commit)}).</p>`;
+  else body = '<p class="small muted">Not looked yet.</p>';
+  return `<section class="card"><div class="card-head"><h2>Update MothDMX</h2><span class="small muted">${esc('MothDMX ' + u.version + (u.built_from ? ' (' + u.built_from + ')' : ''))}</span></div>
+    ${body}
+    ${u.problem ? `<div class="warn">${esc(u.problem)}</div>` : ''}
+    ${u.phase === 'idle' ? '<div class="btns"><button class="btn" data-ui="up-check">Check for updates</button></div>' : ''}
+    <div class="toggle-row"><span>Look for new versions when MothDMX starts</span><button class="switch ${u.check_at_start ? 'on' : ''}" data-act="update/settings" data-body='${JSON.stringify({ check_at_start: !u.check_at_start })}' aria-label="Look for new versions"></button></div>
+    <p class="small muted" style="margin:0">From github.com/${esc(u.repo)}${u.token ? ' (with an access token)' : ''}. Where updates come from is set on the computer itself.</p></section>`;
+}
+
+UI['up-check'] = () => call('update/check');
+UI['up-now'] = async () => {
+  const from = S.state.update && S.state.update.built_from;
+  let r = await call('update/now');
+  if (r && r.unsaved) {
+    const l = S.state.location;
+    const v = await dialog({
+      title: `Save the changes to ${l && l.name ? '“' + l.name + '”' : 'this location'} first?`, text: 'MothDMX starts again for the new version. If you don\'t save, those changes are lost.',
+      buttons: [{ label: 'Cancel', value: null }, { label: 'Don\'t save', value: 'discard' }, { label: 'Save', value: 'save', kind: 'primary' }],
+    });
+    if (!v) return;
+    r = await call('update/now', { unsaved: v });
+  }
+  if (r && r.ok) UP.from = from;
+};
+
 VIEWS.setup = {
-  key: (s) => JSON.stringify([s.location, s.fixtures.map((f) => [f.id, f.label, f.universe, f.address, f.channels, f.options]), s.universes, SU.lib && SU.lib.count, SU.libLoading, SU.q, SU.brand, SU.pick, SU.light, SU.out, SU.outKind, SU.list, s.groups.length]),
+  key: (s) => JSON.stringify([s.location, s.update && [s.update.phase, s.update.found, s.update.problem, s.update.check_at_start, s.update.built_from], UP.info && UP.info.found, s.fixtures.map((f) => [f.id, f.label, f.universe, f.address, f.channels, f.options]), s.universes, SU.lib && SU.lib.count, SU.libLoading, SU.q, SU.brand, SU.pick, SU.light, SU.out, SU.outKind, SU.list, s.groups.length]),
   html: (s) => {
     const l = s.location;
     const f = SU.light != null ? s.fx[SU.light] : null;
@@ -163,6 +220,7 @@ VIEWS.setup = {
         </section>
         ${outputCard(s)}
         ${shareCard(s)}
+        ${updateCard(s)}
       </div>
       <aside class="side" style="display:grid;gap:var(--gap)">${f ? lightEditor(s, f) : ''}${libraryCard(s)}</aside></div>`;
   },

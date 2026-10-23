@@ -40,7 +40,6 @@ mod widgets;
 pub use web_gobos::pictures as gobo_pictures;
 pub use web_gobos::{art as web_art, fixture_pictures};
 pub use web_host::{host as remote_host, location_names};
-pub use update::{from_command_line as update_from_command_line, wait_for as wait_for_previous};
 mod windows;
 
 use crate::Options;
@@ -313,7 +312,7 @@ pub fn run(rt: Runtime, opts: Options) -> anyhow::Result<()> {
             };
             theme::set_mode(&cc.egui_ctx, mode);
             theme::install(&cc.egui_ctx);
-            Ok(Box::new(App::new(rt, &opts)))
+            Ok(Box::new(App::new(rt, &opts, &cc.egui_ctx)))
         }),
     )
     .map_err(|e| anyhow::anyhow!("{e}"))
@@ -344,7 +343,7 @@ pub(crate) fn load_library(fixtures_dir: &std::path::Path) -> Vec<FixtureDef> {
 }
 
 impl App {
-    fn new(rt: Runtime, opts: &Options) -> Self {
+    fn new(rt: Runtime, opts: &Options, ctx: &egui::Context) -> Self {
         let library = load_library(&opts.fixtures_dir);
         let root = opts.fixtures_dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
         // Locations live in a fixed folder so saving and reopening work however the app is started.
@@ -442,7 +441,7 @@ impl App {
                 share
             },
             dmx_map: windows::DmxMapUi::default(),
-            update: update::UpdateUi::new(),
+            update: update::UpdateUi::new(mothdmx_core::update::updater().cloned().unwrap_or_else(crate::updating::start), ctx),
             // MOTHDMX_VIEW=live|shows|buttons opens that tab (screenshots)
             view: match std::env::var("MOTHDMX_VIEW").unwrap_or_default().as_str() {
                 "live" => MainView::Live,
@@ -508,7 +507,7 @@ impl App {
             app.start_autodj();
         }
         if opts.updated {
-            app.status = format!("MothDMX is updated: this is {}.", update::version_words());
+            app.status = format!("MothDMX is updated: this is {}.", crate::updating::version_words());
         }
         if opts.migrate_settings {
             // settings from mothdmx.json (old versions) now belong to the location
@@ -527,7 +526,7 @@ impl App {
     /// Closing for an update: start the new version, which waits for this one to close.
     fn start_new_version(&mut self) {
         if let Some(exe) = self.update.restart.take() {
-            if let Err(e) = update::relaunch(&exe) {
+            if let Err(e) = crate::updating::relaunch(&exe) {
                 eprintln!("could not start the new version {}: {e}", exe.display());
             }
         }

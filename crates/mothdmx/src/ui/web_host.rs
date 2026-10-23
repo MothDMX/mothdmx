@@ -130,6 +130,8 @@ pub fn serve(app: &mut App, ctx: &eframe::egui::Context) {
             *lib = Arc::new(app.library.clone());
         }
     }
+    // the remote's "save it by itself" switch changes the location's setting: the window follows it
+    app.autosave = app.rt.engine.lock().unwrap().show.settings.autosave_on_exit;
     let now = LocationNow {
         name: app.show_path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
         unsaved: app.unsaved_now(),
@@ -198,7 +200,7 @@ fn answer(app: &mut App, a: Ask) -> Result<String, String> {
 }
 
 /// Before another location comes: unsaved changes are saved, dropped or held back (`UNSAVED`: the remote asks).
-fn leave(app: &mut App, how: IfUnsaved) -> Result<(), String> {
+pub(super) fn leave(app: &mut App, how: IfUnsaved) -> Result<(), String> {
     let (loc, draft) = app.location_unsaved();
     if app.loc_broken || !(loc || draft) {
         return Ok(());

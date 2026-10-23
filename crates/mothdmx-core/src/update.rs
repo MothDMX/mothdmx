@@ -1,6 +1,7 @@
 //! Updating MothDMX from its GitHub releases: is there a newer version than the one running (`check`), fetch its zip
 //! (`download`), read it (`unzip`) and put its files in place of this copy's (`install`). The program restarts itself
-//! afterwards (the desktop app does that).
+//! afterwards. [`Updater`] runs that in the background for the program, shared by its window, the web remote and
+//! headless MothDMX (`set_updater` / `updater`).
 //!
 //! A copy knows the commit it was built from (the program passes it in). The release it compares with is the one
 //! tagged [`TAG`] (a build replaced on every publish), else the repository's latest release; its commit is what its
@@ -11,11 +12,12 @@
 //! kept per computer and encrypted (`secret`), never written in plain text.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Where updates come from when no other repository is set (and the build doesn't name one).
 pub const DEFAULT_REPO: &str = "MothDMX/mothdmx";
@@ -531,6 +533,331 @@ pub fn install(files: &[(String, Vec<u8>)], exe: &Path, commit: &str) -> Result<
         }
     }
     Ok(done)
+}
+
+// ----------------------------------------------------------------- the program's updater
+
+/// The first look after start (the location and the output start first).
+const FIRST_LOOK: Duration = Duration::from_secs(8);
+/// Then every so often while MothDMX runs.
+const LOOK_EVERY: Duration = Duration::from_secs(6 * 3600);
+
+/// What the updater is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Idle,
+    Checking,
+    Fetching,
+    /// The new version is in place: the program closes and starts it.
+    Ready,
+}
+
+/// What happens to unsaved changes when the program closes for the new version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leave {
+    /// As when closing it any other way (the window asks).
+    Ask,
+    Save,
+    Discard,
+}
+
+/// The updater's state at one moment.
+#[derive(Debug, Clone)]
+pub struct View {
+    pub phase: Phase,
+    pub found: Option<Checked>,
+    pub problem: Option<String>,
+    /// The problem came from something the user asked for (not a look the program made by itself).
+    pub loud: bool,
+    /// Bytes fetched so far and the download's size.
+    pub got: u64,
+    pub total: u64,
+    pub ready: Option<Installed>,
+    pub settings: UpdateSettings,
+    /// The repository it looks in.
+    pub repo: String,
+}
+
+impl View {
+    /// A new version is waiting.
+    pub fn available(&self) -> bool {
+        self.found.as_ref().is_some_and(|c| c.status == Status::Available)
+    }
+}
+
+struct Inner {
+    settings: UpdateSettings,
+    settings_changed: bool,
+    phase: Phase,
+    found: Option<Checked>,
+    problem: Option<String>,
+    quiet: bool,
+    looked: Option<Instant>,
+    started: Instant,
+    total: u64,
+    ready: Option<Installed>,
+    then_update: bool,
+    leave: Leave,
+}
+
+/// Looks for, fetches and installs new versions in the background; the program shows `view`, keeps changed settings
+/// (`take_changed_settings`) and restarts once the phase is Ready.
+pub struct Updater {
+    /// The commit this copy was built from, and the repository the build updates from.
+    own: Option<String>,
+    built_for: Option<String>,
+    inner: Mutex<Inner>,
+    got: AtomicU64,
+    /// Called when something changed (the window repaints).
+    wake: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+}
+
+static UPDATER: OnceLock<Arc<Updater>> = OnceLock::new();
+
+/// The program's updater (once, at start).
+pub fn set_updater(u: Arc<Updater>) {
+    let _ = UPDATER.set(u);
+}
+
+pub fn updater() -> Option<&'static Arc<Updater>> {
+    UPDATER.get()
+}
+
+fn short(commit: &str) -> &str {
+    &commit[..commit.len().min(7)]
+}
+
+impl Updater {
+    pub fn new(settings: UpdateSettings, own: Option<&str>, built_for: Option<&str>) -> Arc<Updater> {
+        Arc::new(Updater {
+            own: own.map(str::to_string),
+            built_for: built_for.map(str::to_string),
+            inner: Mutex::new(Inner {
+                settings,
+                settings_changed: false,
+                phase: Phase::Idle,
+                found: None,
+                problem: None,
+                quiet: false,
+                looked: None,
+                started: Instant::now(),
+                total: 0,
+                ready: None,
+                then_update: false,
+                leave: Leave::Ask,
+            }),
+            got: AtomicU64::new(0),
+            wake: Mutex::new(None),
+        })
+    }
+
+    pub fn set_wake(&self, f: impl Fn() + Send + Sync + 'static) {
+        *self.wake.lock().unwrap() = Some(Box::new(f));
+    }
+
+    fn woken(&self) {
+        if let Some(f) = self.wake.lock().unwrap().as_ref() {
+            f();
+        }
+    }
+
+    /// The commit this copy was built from.
+    pub fn own(&self) -> Option<&str> {
+        self.own.as_deref()
+    }
+
+    pub fn source(&self) -> Source {
+        let i = self.inner.lock().unwrap();
+        Source { repo: i.settings.repo_or(self.built_for.as_deref()), token: i.settings.token.trim().to_string() }
+    }
+
+    pub fn view(&self) -> View {
+        let repo = self.source().repo;
+        let i = self.inner.lock().unwrap();
+        View {
+            phase: i.phase,
+            found: i.found.clone(),
+            problem: i.problem.clone(),
+            loud: !i.quiet,
+            got: self.got.load(Ordering::Relaxed),
+            total: i.total,
+            ready: i.ready.clone(),
+            settings: i.settings.clone(),
+            repo,
+        }
+    }
+
+    pub fn settings(&self) -> UpdateSettings {
+        self.inner.lock().unwrap().settings.clone()
+    }
+
+    pub fn set_settings(&self, s: UpdateSettings) {
+        let mut i = self.inner.lock().unwrap();
+        if i.settings != s {
+            i.settings = s;
+            i.settings_changed = true;
+        }
+    }
+
+    /// Settings changed since the last call, for the program to keep.
+    pub fn take_changed_settings(&self) -> Option<UpdateSettings> {
+        let mut i = self.inner.lock().unwrap();
+        std::mem::take(&mut i.settings_changed).then(|| i.settings.clone())
+    }
+
+    /// What to do with unsaved changes on the way out.
+    pub fn leave(&self) -> Leave {
+        self.inner.lock().unwrap().leave
+    }
+
+    /// Something went wrong on the way out (the location couldn't be saved): the new version waits for a restart.
+    pub fn problem(&self, why: String) {
+        let mut i = self.inner.lock().unwrap();
+        i.problem = Some(why);
+        i.quiet = false;
+    }
+
+    /// Look on GitHub (`quiet`: by itself, so a problem isn't put in front of anyone).
+    pub fn check(self: &Arc<Self>, quiet: bool) {
+        {
+            let mut i = self.inner.lock().unwrap();
+            if i.phase != Phase::Idle {
+                return;
+            }
+            i.phase = Phase::Checking;
+            i.quiet = quiet;
+            i.problem = None;
+        }
+        let me = self.clone();
+        let src = self.source();
+        std::thread::spawn(move || {
+            let res = check(&src, me.own.as_deref());
+            let go = {
+                let mut i = me.inner.lock().unwrap();
+                i.phase = Phase::Idle;
+                i.looked = Some(Instant::now());
+                let go = std::mem::take(&mut i.then_update);
+                match res {
+                    Ok(c) => {
+                        let go = go && c.status == Status::Available;
+                        i.found = Some(c);
+                        go
+                    }
+                    Err(e) => {
+                        i.problem = Some(e);
+                        false
+                    }
+                }
+            };
+            if go {
+                let leave = me.leave();
+                me.update_now(leave);
+            }
+            me.woken();
+        });
+        self.woken();
+    }
+
+    /// Fetch the new version and put it in place (looking first when nothing was found yet).
+    pub fn update_now(self: &Arc<Self>, leave: Leave) {
+        let (asset, commit) = {
+            let mut i = self.inner.lock().unwrap();
+            if matches!(i.phase, Phase::Fetching | Phase::Ready) {
+                return;
+            }
+            i.leave = leave;
+            let found = i.found.clone().filter(|c| c.status == Status::Available);
+            let Some(found) = found else {
+                if i.phase == Phase::Checking {
+                    i.then_update = true;
+                    return;
+                }
+                drop(i);
+                self.inner.lock().unwrap().then_update = true;
+                return self.check(false);
+            };
+            let Some(asset) = found.release.asset.clone() else {
+                i.problem = Some(no_download());
+                i.quiet = false;
+                return;
+            };
+            i.phase = Phase::Fetching;
+            i.total = asset.size;
+            i.problem = None;
+            i.quiet = false;
+            (asset, found.release.commit)
+        };
+        self.got.store(0, Ordering::Relaxed);
+        let me = self.clone();
+        let src = self.source();
+        std::thread::spawn(move || {
+            let res = std::env::current_exe()
+                .map_err(|e| format!("MothDMX can't tell where its program is ({e})."))
+                .and_then(|exe| {
+                    let zip = download(&src, &asset, &me.got)?;
+                    install(&program_files(unzip(&zip)?), &exe, &commit)
+                });
+            {
+                let mut i = me.inner.lock().unwrap();
+                match res {
+                    Ok(done) => {
+                        i.phase = Phase::Ready;
+                        i.ready = Some(done);
+                    }
+                    Err(e) => {
+                        i.phase = Phase::Idle;
+                        i.problem = Some(e);
+                    }
+                }
+            }
+            me.woken();
+        });
+        self.woken();
+    }
+
+    /// Call every so often: the looks the program makes by itself (soon after it starts, then every few hours).
+    pub fn tick(self: &Arc<Self>) {
+        let due = {
+            let i = self.inner.lock().unwrap();
+            i.settings.check_at_start
+                && i.phase == Phase::Idle
+                && match i.looked {
+                    None => i.started.elapsed() > FIRST_LOOK,
+                    Some(t) => t.elapsed() > LOOK_EVERY,
+                }
+        };
+        if due {
+            self.check(true);
+        }
+    }
+
+    /// For the web remote: everything but the access token (it only says whether there is one).
+    pub fn to_json(&self) -> Value {
+        let v = self.view();
+        let phase = match v.phase {
+            Phase::Idle => "idle",
+            Phase::Checking => "checking",
+            Phase::Fetching => "fetching",
+            Phase::Ready => "ready",
+        };
+        let found = v.found.as_ref().map(|c| {
+            let r = &c.release;
+            json!({
+                "status": match c.status { Status::UpToDate => "up_to_date", Status::Available => "available", Status::Newer => "newer" },
+                "commit": short(&r.commit), "published": r.published, "changes": r.changes, "more": r.more,
+                "can_install": r.asset.is_some(),
+            })
+        });
+        json!({
+            "version": env!("CARGO_PKG_VERSION"), "built_from": self.own().map(short), "repo": v.repo,
+            "token": !v.settings.token.trim().is_empty(), "check_at_start": v.settings.check_at_start,
+            "phase": phase, "got": v.got, "total": v.total, "found": found, "problem": v.problem,
+        })
+    }
+}
+
+fn no_download() -> String {
+    "The new version has no download for this computer (there is one for Windows, 64-bit).".into()
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@ mod look;
 mod maker;
 mod room;
 mod state;
+mod update;
 
 pub use bigscreen::{set_gobo_pictures, GoboPictures};
 pub use host::{set_host, Host, IfUnsaved, LocationNow, Switch, UNSAVED};
@@ -349,6 +350,7 @@ fn build_state(ctx: &Ctx) -> Value {
         o.extend(more);
         o.insert("moves".into(), look::moves_state(&e));
         o.insert("location".into(), location);
+        o.insert("update".into(), update::state());
         o.insert("fog_info".into(), look::fog_state(&e));
     }
     if let (Some(sel), Value::Object(more)) = (v.get_mut("selection").and_then(|s| s.as_object_mut()), look::selection(&e)) {
@@ -376,6 +378,7 @@ async fn api_index() -> Json<Value> {
             "/api/scenes/{i}": "a scene's steps (times, colours, effects) and what uses it",
             "/api/shows/{i}": "a show's whole timeline, with the scenes it can use",
             "/api/locations": "the location open now and the saved ones",
+            "/api/update": "this version, the newest on GitHub and what changed, what Update is doing (never the access token)",
             "/api/share": "?name=&note=&looks=1&autodj=1&songs=0&gobos=1 – this location as a .mothsetup file to share (nothing private goes in)",
             "/api/autodj/wave": "?after=<clock> – the Auto DJ's timeline: the last minute of sound, beats, drops, each light's colour, its looks and songs",
             "/api/library/{i} | /api/roles": "a library fixture's channels / what a channel can do (for making a fixture)",
@@ -425,6 +428,8 @@ async fn api_index() -> Json<Value> {
             "/api/settings": "{universes?, autosave_on_exit?} – kept in the location",
             "/api/output": "{interface: {kind: OpenDmx, device: \"\"} | {kind: EnttecPro, port: \"COM3\"} | {kind: ArtNet, target: \"2.255.255.255\", net, subnet, universe} | {kind: Sacn, universe, unicast: null, priority: 100} | {kind: Virtual}} – the DMX interface (kept in the location)",
             "/api/location/save": "{name?} – save (under a new name: Save as)",
+            "/api/update/check | /api/update/now": "look for a new version / fetch it and start again on the same location ({unsaved: save|discard} when the answer was {unsaved: true})",
+            "/api/update/settings": "{check_at_start} – look by itself when MothDMX starts (the repository and token are set on the computer only)",
             "/api/share/peek | /api/share/open": "the .mothsetup file's bytes as the body: what it holds / open it as a new location (?unsaved=save|discard)",
             "/api/favorite/save | /api/startup/save": "what the lights show now becomes the Favorite look / what you set becomes what they show when nothing plays",
             "/api/programmer/copy | /api/programmer/paste": "copy the first picked light's channel values / paste them onto the picked lights of the same kind",
@@ -502,7 +507,7 @@ async fn api_index() -> Json<Value> {
 
 async fn api_get(State(ctx): State<Ctx>, Path(rest): Path<String>, axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>) -> Response {
     let seg: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
-    if let Some(r) = host::get(&ctx.engine, seg.as_slice()) {
+    if let Some(r) = host::get(&ctx.engine, seg.as_slice()).or_else(|| update::get(seg.as_slice())) {
         return match r {
             Ok(v) => Json(v).into_response(),
             Err(e) => err(e),
@@ -701,6 +706,9 @@ fn idx(s: &str, max: usize, what: &str) -> Result<usize, String> {
 pub fn apply(ctx: &Ctx, path: &str, b: &Value) -> Result<Value, String> {
     let seg: Vec<&str> = path.trim_matches('/').split('/').filter(|s| !s.is_empty()).collect();
     // locations and the output: the desktop answers on its own thread, which may need the engine
+    if let Some(r) = update::apply(&seg, b) {
+        return r;
+    }
     if let Some(r) = host::apply_unlocked(&seg, b) {
         // a fixture saved: the location's copy of it (lights already patched) follows
         if let (["maker", "save"], Ok(v)) = (seg.as_slice(), &r) {

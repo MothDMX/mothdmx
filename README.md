@@ -199,6 +199,8 @@ MothDMX runs its own web server. Open `http://<computer-ip>:8080` on any phone, 
 - **Super**: the Super Overrides, big buttons made for a thumb.
 - **Fixtures**: every light as a tile in its live colour, colour picker, pan / tilt pad, wheels, programs, every channel.
 - **Live, Cue, Buttons, Submasters, Output** (live DMX levels) and an **API** page.
+- **Setup**: locations, adding lights, the DMX interface, shared setups, and **Update**: see what's new and update the
+  computer by the decks from your phone (it asks about unsaved changes first, then comes back by itself).
 - Dark by default with a light theme; keyboard shortcuts (`B` blackout, `Space` GO); an optional **PIN**.
 
 <p align="center">
@@ -286,8 +288,8 @@ in step, fade out and back, one colour for all (or the nearest colour-wheel slot
   and microphone never go in.
 - **Updates itself** (Update menu): it looks for a new version when it starts and every few hours, shows what's new,
   and *Update now* fetches it, keeps the copy you had as `mothdmx-previous.exe` and starts again on the same location.
-  Nothing changes until you choose to. A copy built from a private fork updates from it with a read-only GitHub token,
-  kept encrypted on that computer.
+  Nothing changes until you choose to, here or from the phone remote. A copy built from a private fork updates from it
+  with a read-only GitHub token, kept encrypted on that computer.
 
 <p align="center">
   <img src="docs/images/fixture-creator.jpg" width="720" alt="The Fixture Creator's first step: Moving Head or LED PAR, with the AI helper button">
