@@ -415,7 +415,7 @@ function wizardHtml() {
   const height = l.hanging ? 'just under the ceiling, at the light\'s own height' : 'at the light\'s own height';
   const ask = {
     front: [`Point it at the <b>front wall</b> (the one you face), <b>straight across</b>: the spot on the wall ${height}.`, 'Save: it points at the front wall'],
-    back: [`Now slide your finger <b>only left or right</b> until it points straight at the <b>back wall</b>.${l.walls.includes('back') ? ' It's right by it, so the spot is just behind it: that\'s fine.' : ''}`, 'Save: it points at the back wall'],
+    back: [`Now slide your finger <b>only left or right</b> until it points straight at the <b>back wall</b>.${l.walls.includes('back') ? ' It\'s right by it, so the spot is just behind it: that\'s fine.' : ''}`, 'Save: it points at the back wall'],
     right: ['Now point it at the wall on <b>your right</b> as you face the front.', 'Save: it points at the right wall'],
   }[w.step];
   return `<div class="view-head"><div><div class="small muted">Head ${w.i + 1} of ${w.ids.length} · step ${n} of ${steps.length}</div><h1>${esc(l.label)}</h1></div><button class="chip" data-ui="wiz-stop">✕ Stop</button></div>
