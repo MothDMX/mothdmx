@@ -536,10 +536,6 @@ details.chans[open] { display: grid; gap: 10px; }
 .wiz-item.on { border-color: var(--live); }
 .wiz-box { flex: none; width: 28px; height: 28px; border-radius: 8px; border: 2px solid var(--line); display: grid; place-items: center; font-weight: 700; }
 .wiz-item.on .wiz-box { background: var(--live); border-color: var(--live); color: var(--live-ink); }
-.wiz-pad { width: min(100%, 320px); justify-self: center; touch-action: none; user-select: none; }
-.pad-disc { fill: var(--surface-2); stroke: var(--line); stroke-width: 0.02; }
-.pad-ring { fill: none; stroke: var(--muted); stroke-width: 0.015; stroke-dasharray: 0.05 0.04; }
-.pad-mid { stroke: var(--muted); stroke-width: 0.015; }
-.pad-arm { stroke: var(--live); stroke-width: 0.03; stroke-linecap: round; opacity: 0.6; }
-.pad-dot { fill: var(--live); stroke: var(--surface); stroke-width: 0.03; }
-.pad-lab { fill: var(--muted); font-weight: 700; }
+.wiz-xy { width: min(100%, 340px); justify-self: center; }
+.wiz-fine { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.wiz .wiz-fine .btn { width: 56px; min-height: 48px; font-size: 18px; }

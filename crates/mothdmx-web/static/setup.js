@@ -331,7 +331,7 @@ function planSvg(d) {
 
 // the live part: where each light is, its colour, where its beam lands, picked or not
 function updatePlan() {
-  if (RM.wiz) return wizPad();
+  if (RM.wiz) return;
   const d = RM.data, svg = $('#plan');
   if (!d || !svg) return;
   for (const l of d.lights) {
@@ -377,18 +377,15 @@ function propEditor(d) {
 
 // ---------------------------------------------------------------- the line-up wizard
 // Standing by the lights with the phone: tick the heads, then one at a time, each lit white so the real one is easy to
-// find. Once per kind of light: which channel turns the arm and which tips the head (one moves at a time and the user
-// says what it did: a head whose chart had them the wrong way round tips when it should pan), then level and half a
-// turn (how far it tilts / turns). Each head: the pad (as on the desktop's Move card) to point it at the front wall,
-// and a check that right is right. Finish (or Stop) gives the heads back to the show and the Auto DJ.
-const TILTS = [180, 190, 200, 210, 240, 270], PANS = [360, 450, 540, 630];
+// find. The user points it with the same pan / tilt pad as the Lights page at the front wall (level), the back wall
+// (sliding left / right only; once per kind of light) and the right wall, saving each; `room/calibrate` works out the
+// front, left / right and how far it turns and tilts from those. Finish (or Stop) gives the heads back to the show.
 const wizHead = () => RM.wiz && RM.data && RM.data.lights.find((l) => l.id === RM.wiz.ids[RM.wiz.i]);
-const PAD = { busy: false, next: null, drag: false };
 
 function wizPick(d) {
   const w = RM.wiz, heads = d.lights.filter((l) => l.moves);
   return `<div class="view-head"><h1>Line up my heads</h1><button class="chip" data-ui="wiz-stop">✕ Close</button></div>
-    <section class="card wiz"><p>Tick the heads to line up. They go one at a time: each lights up white so you can find it, then you answer a few questions about what the real light does.</p>
+    <section class="card wiz"><p>Tick the heads to line up. They go one at a time: each lights up white so you can find it, then you point it at a few walls with the pad and save each.</p>
       <p class="small muted">Stand where you can see them, facing the front of the room.</p>
       <div class="wiz-pick">${heads.map((l) => `<button class="wiz-item ${w.pick.includes(l.id) ? 'on' : ''}" data-ui="wiz-tick:${l.id}"><span class="wiz-box">${w.pick.includes(l.id) ? '✓' : ''}</span>
         <span><b>${esc(l.label)}</b><small>${l.hanging ? 'Hanging' : 'Standing'} · ${l.front ? 'lined up before' : 'not lined up yet'}</small></span></button>`).join('')}</div>
@@ -396,15 +393,11 @@ function wizPick(d) {
       <button class="btn big" data-ui="wiz-go" ${w.pick.length ? '' : 'disabled'}>Line up ${w.pick.length} head${w.pick.length === 1 ? '' : 's'}</button></section>`;
 }
 
-// the pad seen from above: the middle points straight out of the top of the light, the dashed ring is level
-function padSvg(l) {
-  const lab = (x, y, t) => `<text x="${x}" y="${y}" font-size="0.12" text-anchor="middle" class="pad-lab">${t}</text>`;
-  return `<svg class="wiz-pad" id="wiz-pad" viewBox="-1.3 -1.3 2.6 2.6">
-    <circle r="1" class="pad-disc"/><circle r="${(90 / l.edge).toFixed(3)}" class="pad-ring"/>
-    <line x1="-0.07" x2="0.07" class="pad-mid"/><line y1="-0.07" y2="0.07" class="pad-mid"/>
-    ${l.front ? lab(0, -1.12, 'FRONT') + lab(1.18, 0.04, 'R') + lab(-1.18, 0.04, 'L') + lab(0, 1.22, 'BACK') : ''}
-    <line id="wiz-arm" class="pad-arm" x1="0" y1="0" x2="0" y2="0"/><circle id="wiz-dot" r="0.1" class="pad-dot"/></svg>`;
-}
+// the same pan / tilt pad as the Lights page (app.js moves the picked head with it), and small steps for the last bit
+const wizPadHtml = () => `<div class="xy wiz-xy" data-xy="pantilt" aria-label="Pan and tilt"><span class="dot" data-x255="selection.pan" data-y255="selection.tilt"></span></div>
+  <div class="wiz-fine"><span class="small muted">Fine</span>
+    <button class="btn" data-ui="wiz-nudge:pan:-2" aria-label="Left">◀</button><button class="btn" data-ui="wiz-nudge:tilt:-2" aria-label="Up">▲</button>
+    <button class="btn" data-ui="wiz-nudge:tilt:2" aria-label="Down">▼</button><button class="btn" data-ui="wiz-nudge:pan:2" aria-label="Right">▶</button></div>`;
 
 function wizardHtml() {
   const w = RM.wiz, d = RM.data;
@@ -417,177 +410,46 @@ function wizardHtml() {
   }
   const l = wizHead();
   if (!l) return `<section class="card wiz"><p>That light has gone.</p><button class="btn" data-ui="wiz-stop">Finish</button></section>`;
-  const [pan, tilt] = l.range, down = l.hanging ? 'down' : 'up', up = l.hanging ? 'up' : 'down';
-  const once = ['axes', 'level', 'half'].includes(w.step) ? ' · checked once for this kind of light' : '';
-  const head = `<div class="view-head"><div><div class="small muted">Head ${w.i + 1} of ${w.ids.length}${once}</div><h1>${esc(l.label)}</h1></div><button class="chip" data-ui="wiz-stop">✕ Stop</button></div>`;
-  const ax = l.axes[w.ax] || [0, '', ''];
-  const body = {
-    axes: `<p><b>Which part moves?</b> (${w.ax + 1} of ${l.axes.length}) It's moving back and forth now. Watch the light: what moves?</p>
-      <button class="btn big" data-ui="wiz-axis:Pan">The arm turns round</button>
-      <button class="btn big" data-ui="wiz-axis:Tilt">The head tips ${down} and ${up}</button>
-      <button class="btn" data-ui="wiz-axis:none">Nothing much</button>
-      <div class="small muted">Both move? Pick the one that moves the most (on many heads tipping the head tugs the arm a little). A tiny twitch is "Nothing much": that's a fine-tuning channel.</div>
-      <div class="small muted">The arm is the U-shaped part holding the head; the head tips inside it. (Channel ${ax[0] + 1}: ${esc(ax[2])})</div>`,
-    level: `<p><b>Level?</b> It should point straight across the room at a wall: not ${down} at the ${l.hanging ? 'floor' : 'ceiling'}, not ${up} at the ${l.hanging ? 'ceiling' : 'floor'}.</p>
-      <button class="btn big" data-ui="wiz-level-ok">Yes, straight across</button>
-      <button class="btn" data-ui="wiz-tilt:1">It points ${up} a bit</button>
-      <button class="btn" data-ui="wiz-tilt:-1">It still points ${down} a bit</button>
-      <div class="small muted">Tilts ${tilt}° now.</div>`,
-    half: `<p><b>Half a turn?</b> It turned round: it should point the exact opposite way now, still straight across.</p>
-      <button class="btn big" data-ui="wiz-half-ok">Yes, the opposite way</button>
-      <button class="btn" data-ui="wiz-pan:1">It turned too far</button>
-      <button class="btn" data-ui="wiz-pan:-1">It didn't turn far enough</button>
-      <div class="row"><button class="chip" data-ui="wiz-again">Show me again</button><span class="small muted">Turns ${pan}° now.</span></div>`,
-    front: `<p><b>Point it at the front wall.</b> Drag the dot round the dashed ring until the real light points at the front wall (the one you face).</p>
-      ${padSvg(l)}
-      <div class="small muted">The middle points straight ${down}, the dashed ring is level.</div>
-      <button class="btn big" data-ui="wiz-front">It points at the front wall</button>
-      ${l.front ? '<button class="btn" data-ui="wiz-next">It was lined up before: skip it</button>' : ''}`,
-    right: `<p><b>Right is right?</b> It should point to <b>your right</b> now, as you face the front.${w.swapped ? ' (Swapped: look again.)' : ''}</p>
-      ${padSvg(l)}
-      <button class="btn big" data-ui="wiz-right:yes">Yes, to my right</button>
-      <button class="btn" data-ui="wiz-right:left">No, to my left</button>
-      <button class="btn" data-ui="wiz-right:other">Somewhere else: point it at the front again</button>`,
+  const steps = w.kindHere ? ['front', 'back', 'right'] : ['front', 'right'];
+  const n = steps.indexOf(w.step) + 1;
+  const height = l.hanging ? 'just under the ceiling, at the light\'s own height' : 'at the light\'s own height';
+  const ask = {
+    front: [`Point it at the <b>front wall</b> (the one you face), <b>straight across</b>: the spot on the wall ${height}.`, 'Save: it points at the front wall'],
+    back: ['Now slide your finger <b>only left or right</b> until it points at the <b>back wall</b>, still straight across.', 'Save: it points at the back wall'],
+    right: ['Now point it at the wall on <b>your right</b> as you face the front.', 'Save: it points at the right wall'],
   }[w.step];
-  if (w.step === 'front' || w.step === 'right') setTimeout(wizBind, 0);
-  return `${head}<section class="card wiz">${body}<div class="row"><button class="chip" data-ui="wiz-back">← Back</button></div></section>`;
-}
-
-// where the head is sent, on the pad (not while a finger is on it)
-function wizPad() {
-  const l = wizHead(), dot = $('#wiz-dot'), arm = $('#wiz-arm');
-  if (!l || !dot || PAD.drag) return;
-  padDot(l.disc[0], l.disc[1]);
-}
-function padDot(x, y) {
-  const dot = $('#wiz-dot'), arm = $('#wiz-arm');
-  if (!dot) return;
-  dot.setAttribute('cx', x); dot.setAttribute('cy', y);
-  arm.setAttribute('x2', x); arm.setAttribute('y2', y);
-}
-async function padSend(x, y) {
-  PAD.next = [x, y];
-  if (PAD.busy) return;
-  PAD.busy = true;
-  while (PAD.next) {
-    const [a, b] = PAD.next;
-    PAD.next = null;
-    await wizCall('room/disc', { x: a, y: b });
-  }
-  PAD.busy = false;
-}
-function wizBind() {
-  wizPad();
-  const svg = $('#wiz-pad');
-  if (!svg || svg.dataset.bound) return;
-  svg.dataset.bound = '1';
-  const at = (ev) => {
-    const r = svg.getBoundingClientRect();
-    let x = ((ev.clientX - r.left) / r.width) * 2.6 - 1.3, y = ((ev.clientY - r.top) / r.height) * 2.6 - 1.3;
-    const k = Math.max(1, Math.hypot(x, y));
-    return [x / k, y / k];
-  };
-  const move = (ev) => { const [x, y] = at(ev); padDot(x, y); padSend(x, y); };
-  svg.addEventListener('pointerdown', (ev) => { PAD.drag = true; S.holdRender = true; svg.setPointerCapture(ev.pointerId); move(ev); });
-  svg.addEventListener('pointermove', (ev) => { if (PAD.drag) move(ev); });
-  const up = () => { PAD.drag = false; S.holdRender = false; };
-  svg.addEventListener('pointerup', up);
-  svg.addEventListener('pointercancel', up);
+  return `<div class="view-head"><div><div class="small muted">Head ${w.i + 1} of ${w.ids.length} · step ${n} of ${steps.length}</div><h1>${esc(l.label)}</h1></div><button class="chip" data-ui="wiz-stop">✕ Stop</button></div>
+    <section class="card wiz"><p>${ask[0]}</p>
+      ${wizPadHtml()}
+      <button class="btn big" data-ui="wiz-save">${ask[1]}</button>
+      ${w.step === 'front' && l.front ? '<button class="btn" data-ui="wiz-next">It was lined up before: skip it</button>' : ''}
+      <div class="row"><button class="chip" data-ui="wiz-back">← Back</button></div></section>`;
 }
 
 // the wizard's calls go to the head it is on (its id given, so nothing else picked moves)
 const wizShow = () => { S.lastKey = ''; render(); window.scrollTo(0, 0); };
 const wizCall = (path, body = {}) => call(path, { ids: [RM.wiz.ids[RM.wiz.i]], ...body });
 
-// "Which part moves?": every aiming channel in the middle, the one asked about swinging back and forth
-let wiggle = 0;
-const stopWiggle = () => { clearInterval(wiggle); wiggle = 0; };
-async function startWiggle() {
-  stopWiggle();
-  const l = wizHead();
-  if (!l || !l.axes.length) return;
-  for (const [ch] of l.axes) await call('programmer/channel', { channel: ch, value: 128 });
-  const ch = l.axes[RM.wiz.ax][0];
-  let hi = false;
-  const go = () => {
-    if (S.view !== 'room' || !RM.wiz || RM.wiz.step !== 'axes') return stopWiggle();
-    hi = !hi;
-    call('programmer/channel', { channel: ch, value: hi ? 176 : 80 });
-  };
-  go();
-  wiggle = setInterval(go, 1800);
-}
-// what the answers make of the channels: the arm's (Pan), the head's (Tilt), the rest fine-tune them, right after
-// their own channel (Pan, Pan fine, Tilt, Tilt fine) or, when the two are side by side, in the same order after them
-// (Pan, Tilt, Pan fine, Tilt fine); null when two channels did the same or none moved
-function axisRoles(axes, answers) {
-  const chs = axes.map((a) => a[0]), coarse = {};
-  for (let k = 0; k < answers.length; k++) {
-    const a = answers[k];
-    if (a === 'none') continue;
-    if (coarse[a] != null) return null;
-    coarse[a] = chs[k];
-  }
-  const found = ['Pan', 'Tilt'].filter((r) => coarse[r] != null).sort((a, b) => coarse[a] - coarse[b]);
-  if (!found.length) return null;
-  const roles = new Map(found.map((r) => [coarse[r], r]));
-  const rest = chs.filter((c) => !roles.has(c));
-  const free = (r) => ![...roles.values()].includes(r + 'Fine');
-  const side = found.length === 2 && Math.abs(coarse.Pan - coarse.Tilt) === 1;
-  const left = [];
-  for (const c of rest) {
-    const r = side ? null : found.find((f) => coarse[f] + 1 === c && free(f));
-    if (r) roles.set(c, r + 'Fine'); else left.push(c);
-  }
-  for (const c of left) {
-    const r = found.find(free);
-    roles.set(c, r ? r + 'Fine' : 'Generic');
-  }
-  return chs.map((c) => [c, roles.get(c)]);
-}
-
 async function wizEnter(i) {
   const w = RM.wiz;
-  stopWiggle();
-  w.i = i; w.swapped = false; w.kindHere = false;
+  w.i = i; w.marks = {};
   // the heads done before go back to the show, so only this one is lit
   await call('select', { ids: w.ids, mode: 'set' });
   await call('release/selected');
   if (i >= w.ids.length) { w.step = 'done'; await call('select', { mode: 'none' }); await pollRoom(); return wizShow(); }
-  // just this head picked, lit white, so the real one is easy to find
+  // just this head picked (the pad moves the picked lights), lit white so the real one is easy to find
   await call('select', { ids: [w.ids[i]], mode: 'set' });
   await call('programmer/quick', { what: 'full' });
   await call('programmer/quick', { what: 'white' });
   await pollRoom();
   const l = wizHead();
-  return wizStep(l && !w.kinds.includes(l.kind) ? (l.axes.length > 1 ? 'axes' : 'level') : 'front');
-}
-async function wizStep(step) {
-  const w = RM.wiz;
-  stopWiggle();
-  w.step = step;
-  if (step === 'axes') { w.ax = 0; w.answers = []; w.kindHere = true; startWiggle(); }
-  if (step === 'level') { w.kindHere = true; await wizCall('room/point', { to: 'level' }); }
-  if (step === 'front') await wizCall('room/point', { to: 'level' });
-  if (step === 'half') await wizCall('room/point', { to: 'half' });
-  if (step === 'right') await wizCall('room/point', { to: 'right' });
-  await pollRoom();
-  wizShow();
-}
-// the next tilt / pan number up (+1) or down (-1) from the one it has, sent with the check again
-async function wizRange(k, dir) {
-  const l = wizHead();
-  if (!l) return;
-  const list = k === 'tilt' ? TILTS : PANS, now = l.range[k === 'tilt' ? 1 : 0];
-  const v = dir > 0 ? list.find((x) => x > now) : [...list].reverse().find((x) => x < now);
-  if (v == null) return toast(dir > 0 ? `${now}° is as far as it goes here` : `${now}° is the smallest here`);
-  if (await wizCall('room/range', { [k]: v, check: RM.wiz.step === 'level' ? 'level' : 'half' })) toast(`Now ${v}°: look again`);
-  await pollRoom();
+  w.kindHere = !!l && !w.kinds.includes(l.kind);
+  w.step = 'front';
   wizShow();
 }
 UI['wiz-open'] = () => {
   const heads = RM.data.lights.filter((l) => l.moves), todo = heads.filter((l) => !l.front);
-  RM.wiz = { step: 'pick', pick: (todo.length ? todo : heads).map((l) => l.id), ids: [], i: 0, kinds: [], ax: 0, answers: [] };
+  RM.wiz = { step: 'pick', pick: (todo.length ? todo : heads).map((l) => l.id), ids: [], i: 0, kinds: [], marks: {} };
   wizShow();
 };
 UI['wiz-tick'] = (id) => { const p = RM.wiz.pick, k = p.indexOf(+id); if (k < 0) p.push(+id); else p.splice(k, 1); wizShow(); };
@@ -598,7 +460,6 @@ UI['wiz-go'] = () => {
   if (w.ids.length) wizEnter(0);
 };
 UI['wiz-stop'] = async () => {
-  stopWiggle();
   const ids = RM.wiz ? RM.wiz.ids : [];
   RM.wiz = null;
   // everything the wizard set (white, full, where they point) goes; nothing stays picked
@@ -606,37 +467,32 @@ UI['wiz-stop'] = async () => {
   await pollRoom();
   wizShow();
 };
-UI['wiz-axis'] = async (what) => {
+UI['wiz-nudge'] = (k, v) => wizCall('room/nudge', { [k]: +v });
+UI['wiz-save'] = async () => {
   const w = RM.wiz, l = wizHead();
-  w.answers.push(what);
-  if (w.answers.length < l.axes.length) { w.ax++; startWiggle(); return wizShow(); }
-  stopWiggle();
-  const roles = axisRoles(l.axes, w.answers);
-  const again = () => { w.ax = 0; w.answers = []; startWiggle(); wizShow(); };
-  if (!roles) { toast(w.answers.every((a) => a === 'none') ? 'Nothing moved: is the light on its DMX address and switched to DMX? Watch again' : "Two channels can't both do that: watch again"); return again(); }
-  if (!(await wizCall('room/axes', { roles }))) return again();
-  wizStep('level');
+  const m = await wizCall('room/mark');
+  if (!m) return;
+  w.marks[w.step] = [m.pan, m.tilt];
+  const steps = w.kindHere ? ['front', 'back', 'right'] : ['front', 'right'];
+  const next = steps[steps.indexOf(w.step) + 1];
+  if (next) { w.step = next; return wizShow(); }
+  // all the walls: work it out
+  const r = await call('room/calibrate', { id: l.id, ...w.marks });
+  if (!r) {
+    // what it said is in the toast; start this head's walls again
+    w.marks = {}; w.step = 'front';
+    return wizShow();
+  }
+  if (w.kindHere) w.kinds.push(l.kind);
+  wizEnter(w.i + 1);
 };
-UI['wiz-level-ok'] = () => wizStep('half');
-UI['wiz-half-ok'] = () => { const l = wizHead(); if (l) RM.wiz.kinds.push(l.kind); wizStep('front'); };
-UI['wiz-again'] = async () => { await wizCall('room/point', { to: 'level' }); setTimeout(() => RM.wiz && RM.wiz.step === 'half' && wizCall('room/point', { to: 'half' }), 2500); };
-UI['wiz-tilt'] = (dir) => wizRange('tilt', +dir);
-UI['wiz-pan'] = (dir) => wizRange('pan', +dir);
-UI['wiz-front'] = async () => { if (await wizCall('room/front')) wizStep('right'); };
 UI['wiz-next'] = () => wizEnter(RM.wiz.i + 1);
-UI['wiz-right'] = async (a) => {
-  if (a === 'yes') return wizEnter(RM.wiz.i + 1);
-  if (a === 'other') return wizStep('front');
-  await wizCall('room/swap');
-  RM.wiz.swapped = true;
-  wizStep('right');
-};
 UI['wiz-back'] = () => {
   const w = RM.wiz;
-  const prev = { right: 'front', half: 'level', level: w.answers.length || w.kindHere && wizHead()?.axes.length > 1 ? 'axes' : null, front: w.kindHere ? 'half' : null }[w.step];
-  if (prev && !(prev === 'axes' && !(wizHead()?.axes.length > 1))) return wizStep(prev);
+  const steps = w.kindHere ? ['front', 'back', 'right'] : ['front', 'right'];
+  const k = steps.indexOf(w.step);
+  if (k > 0) { w.step = steps[k - 1]; return wizShow(); }
   if (w.i > 0) return wizEnter(w.i - 1);
-  stopWiggle();
   w.step = 'pick';
   wizShow();
 };
