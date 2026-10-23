@@ -74,6 +74,9 @@ pub struct Engine {
     pub playbacks: Vec<Playback>,
     pub buttons: Vec<ButtonState>,
     pub selected: BTreeSet<u32>,
+    /// A head being lined up with the room (the remote's wizard) and until when (the clock): its keep-out areas don't
+    /// hold it back, so it can be pointed at the wall it is up against. Never saved.
+    pub lining_up: Option<(u32, f64)>,
     pub master: u8,
     /// Master fade target (Fade In / Fade Out buttons) and rate per second.
     master_ramp: Option<(f64, f64)>,
@@ -169,6 +172,7 @@ impl Engine {
             playbacks: vec![Playback::default(); show.cue.slots.len()],
             buttons: vec![ButtonState::default(); show.buttons.len()],
             selected: BTreeSet::new(),
+            lining_up: None,
             master: 255,
             master_ramp: None,
             master_f: 255.0,
@@ -1931,8 +1935,10 @@ impl Engine {
             }
             return;
         }
-        // keep-out areas: whatever asked for it, a moving head never points into one; it stays on the edge
-        if !f.keep_out.is_empty() {
+        // keep-out areas: whatever asked for it, a moving head never points into one; it stays on the edge (except the
+        // head being lined up with the room for a while)
+        let lining = self.lining_up.is_some_and(|(id, until)| id == f.id && self.clock() < until);
+        if !f.keep_out.is_empty() && !lining {
             crate::moves::guard(f, def, out);
         }
         // master intensity, over whatever set the light (cues, shows, the Auto DJ, buttons, super overrides): the

@@ -467,6 +467,7 @@ async fn api_index() -> Json<Value> {
             "/api/room/place": "{id, x, y} – move a light (metres from the middle of the floor; y towards the front)",
             "/api/room/{hang|turn|front|swap|release}": "{ids?} (the picked lights when omitted); hang {on}; turn {deg}; front: the way the heads point now is the front of the room; release: let go of where they were aimed",
             "/api/room/nudge": "{ids?, pan?, tilt?} – turn the picked heads by degrees of their own pan / tilt (to point one at the front wall by eye)",
+            "/api/room/lining": "{id | null} – the head being lined up: its keep-out areas don't hold it back (10 minutes at most)",
             "/api/room/mark": "{ids?} – where the (first) picked head is sent now: {pan, tilt} 0..1",
             "/api/room/calibrate": "{id, front: [pan, tilt], back?: [pan, tilt], right?: [pan, tilt]} – where it pointed level at the front wall, at the back wall (pan only), at the right wall: sets its front, left / right and (with back) how far its kind turns / tilts",
             "/api/room/wall": "{ids?, wall: back|left|right|front, on} – up against that wall (never shines at it)",

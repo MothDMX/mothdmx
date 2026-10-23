@@ -468,6 +468,13 @@ pub fn apply(e: &mut Engine, seg: &[&str], b: &Value) -> Option<Result<Value, St
             }
             ok
         }
+        ["room", "lining"] => {
+            // the head being lined up (null: none): its keep-out areas let it point at the wall it is up against, for
+            // ten minutes at most
+            let id = b.get("id").and_then(|v| v.as_u64()).map(|v| v as u32);
+            e.lining_up = id.map(|id| (id, e.clock() + 600.0));
+            ok
+        }
         ["room", "mark"] => (|| {
             // where the head is sent now (pan, tilt 0..1 with the fine channels): one of the line-up wizard's marks
             let id = *ids_of(e, b).first().ok_or("Pick a moving head first")?;
@@ -686,5 +693,30 @@ mod tests {
         e.selected = [head].into_iter().collect();
         let m = apply(&mut e, &["room", "mark"], &json!({})).unwrap().unwrap();
         assert!(m["pan"].as_f64().is_some() && m["tilt"].as_f64().is_some());
+    }
+
+    /// A head up against the back wall never points at it, except while the wizard lines it up (for a while).
+    #[test]
+    fn a_head_by_the_back_wall_can_point_at_it_while_it_is_lined_up() {
+        let (mut e, head, _) = engine();
+        let post = |e: &mut Engine, p: &str, b: Value| apply(e, &p.split('/').collect::<Vec<_>>(), &b).unwrap().unwrap();
+        post(&mut e, "room/hang", json!({"ids": [head], "on": true}));
+        post(&mut e, "room/wall", json!({"ids": [head], "wall": "back", "on": true}));
+        let (mount, def) = { let f = e.show.fixture(head).unwrap(); (f.mount, e.show.def_of(f).clone()) };
+        let r = beam::Range::of(&def);
+        // level, straight at the back wall
+        let want = beam::aim(beam::from_room(&mount, [0.0, -1.0, 0.0]), r, (0.0, 0.0));
+        write_aim(&mut e, head, &def, r.positions(want));
+        let sent = |e: &mut Engine| {
+            let out = e.tick(0.025).to_vec();
+            let f = e.show.fixture(head).unwrap();
+            let v = |c: usize| out[f.slot(c)] as f32;
+            beam::to_room(&f.mount, beam::direction(r.angles(((v(0) * 256.0 + v(1)) / 65535.0, (v(2) * 256.0 + v(3)) / 65535.0))))
+        };
+        assert!(beam::angle_between(sent(&mut e), [0.0, -1.0, 0.0]) > 10.0, "held off the wall");
+        post(&mut e, "room/lining", json!({"id": head}));
+        assert!(beam::angle_between(sent(&mut e), [0.0, -1.0, 0.0]) < 1.0, "while it is lined up");
+        post(&mut e, "room/lining", json!({"id": null}));
+        assert!(beam::angle_between(sent(&mut e), [0.0, -1.0, 0.0]) > 10.0, "held off again");
     }
 }

@@ -415,7 +415,7 @@ function wizardHtml() {
   const height = l.hanging ? 'just under the ceiling, at the light\'s own height' : 'at the light\'s own height';
   const ask = {
     front: [`Point it at the <b>front wall</b> (the one you face), <b>straight across</b>: the spot on the wall ${height}.`, 'Save: it points at the front wall'],
-    back: ['Now slide your finger <b>only left or right</b> until it points at the <b>back wall</b>, still straight across.', 'Save: it points at the back wall'],
+    back: [`Now slide your finger <b>only left or right</b> until it points straight at the <b>back wall</b>.${l.walls.includes('back') ? ' It's right by it, so the spot is just behind it: that\'s fine.' : ''}`, 'Save: it points at the back wall'],
     right: ['Now point it at the wall on <b>your right</b> as you face the front.', 'Save: it points at the right wall'],
   }[w.step];
   return `<div class="view-head"><div><div class="small muted">Head ${w.i + 1} of ${w.ids.length} · step ${n} of ${steps.length}</div><h1>${esc(l.label)}</h1></div><button class="chip" data-ui="wiz-stop">✕ Stop</button></div>
@@ -436,7 +436,9 @@ async function wizEnter(i) {
   // the heads done before go back to the show, so only this one is lit
   await call('select', { ids: w.ids, mode: 'set' });
   await call('release/selected');
-  if (i >= w.ids.length) { w.step = 'done'; await call('select', { mode: 'none' }); await pollRoom(); return wizShow(); }
+  if (i >= w.ids.length) { w.step = 'done'; await call('room/lining', { id: null }); await call('select', { mode: 'none' }); await pollRoom(); return wizShow(); }
+  // a head up against the back wall may point at it while it is lined up
+  await call('room/lining', { id: w.ids[i] });
   // just this head picked (the pad moves the picked lights), lit white so the real one is easy to find
   await call('select', { ids: [w.ids[i]], mode: 'set' });
   await call('programmer/quick', { what: 'full' });
@@ -463,7 +465,7 @@ UI['wiz-stop'] = async () => {
   const ids = RM.wiz ? RM.wiz.ids : [];
   RM.wiz = null;
   // everything the wizard set (white, full, where they point) goes; nothing stays picked
-  if (ids.length) { await call('select', { ids, mode: 'set' }); await call('release/selected'); await call('select', { mode: 'none' }); }
+  if (ids.length) { await call('room/lining', { id: null }); await call('select', { ids, mode: 'set' }); await call('release/selected'); await call('select', { mode: 'none' }); }
   await pollRoom();
   wizShow();
 };
