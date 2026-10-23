@@ -466,6 +466,9 @@ async fn api_index() -> Json<Value> {
             "/api/maker/save": "{brand?, model, channels: [{name?, role, default?}], replace?} – save it with your own fixtures (then add it from the library)",
             "/api/room/place": "{id, x, y} – move a light (metres from the middle of the floor; y towards the front)",
             "/api/room/{hang|turn|front|swap|release}": "{ids?} (the picked lights when omitted); hang {on}; turn {deg}; front: the way the heads point now is the front of the room; release: let go of where they were aimed",
+            "/api/room/nudge": "{ids?, pan?, tilt?} – turn the picked heads by degrees of their own pan / tilt (to point one at the front wall by eye)",
+            "/api/room/point": "{ids?, to: level|half|right} – checks: level and half a turn round (how far it turns), level to your right as you face the front (front and left / right)",
+            "/api/room/range": "{ids?, pan?, tilt?, check?: level|half} – how far the picked heads' kind of light turns / tilts (degrees), kept with your own fixtures",
             "/api/room/wall": "{ids?, wall: back|left|right|front, on} – up against that wall (never shines at it)",
             "/api/room/aim": "{x, y, z?, ids?} – point the lights at that spot (the floor when z is omitted)",
             "/api/room/size": "{width?, depth?, height?} metres",
@@ -1228,7 +1231,16 @@ pub fn apply(ctx: &Ctx, path: &str, b: &Value) -> Result<Value, String> {
             if let Some(r) = dj::apply(&mut e, &seg, b) {
                 return r;
             }
-            if let Some(r) = room::apply(&mut e, &seg, b) {
+            if let Some(mut r) = room::apply(&mut e, &seg, b) {
+                // how far a kind of head turns: the user's own fixture files follow (the library's own stay as they are)
+                if let Some(Value::Array(defs)) = r.as_mut().ok().and_then(|v| v.as_object_mut()).and_then(|o| o.remove("keep_ranges")) {
+                    drop(e);
+                    for def in defs.into_iter().filter_map(|d| serde_json::from_value::<mothdmx_core::fixture::FixtureDef>(d).ok()) {
+                        if let Err(x) = host::keep_ranges(&def) {
+                            return Ok(json!({"ok": true, "message": format!("Changed for this location, but not saved with your fixtures: {x}")}));
+                        }
+                    }
+                }
                 return r;
             }
             if let Some(r) = host::apply(&mut e, &seg, b) {

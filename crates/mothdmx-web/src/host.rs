@@ -327,6 +327,22 @@ pub fn keep_custom(def: &FixtureDef) {
     }
 }
 
+/// How far one of the user's own fixtures turns and tilts changed in the location: its file follows.
+pub fn keep_ranges(def: &FixtureDef) -> Result<(), String> {
+    let h = host()?;
+    let (dir, _) = h.share_dirs();
+    if !mothdmx_core::custom::is_custom(def, &dir) {
+        return Ok(());
+    }
+    let (pan, tilt) = (def.pan_range, def.tilt_range);
+    mothdmx_core::custom::update(&dir, def, |d| {
+        d.pan_range = pan;
+        d.tilt_range = tilt;
+    })
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
 /// After `settings` changed the engine: keep them in the location file (outside the engine lock).
 pub fn keep_settings() -> Result<(), String> {
     host()?.save_settings()

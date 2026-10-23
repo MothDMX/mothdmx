@@ -357,8 +357,46 @@ function updatePlan() {
   const p = sel();
   const txt = $('#room-picked');
   if (txt) txt.textContent = p.length ? `${p.length} picked: ${p.map((l) => l.label).join(', ')}` : 'Tap lights to pick them';
+  const lu = $('#room-lineup');
+  if (lu) {
+    const html = lineup(p);
+    if (lu.dataset.key !== html) { lu.dataset.key = html; lu.innerHTML = html; }
+  }
   for (const b of document.querySelectorAll('[data-wall]')) b.classList.toggle('on', p.length > 0 && p.every((l) => l.walls.includes(b.dataset.wall)));
   for (const b of document.querySelectorAll('[data-hang]')) b.classList.toggle('on', p.length > 0 && p.every((l) => l.hanging === (b.dataset.hang === '1')));
+}
+
+// Lining the picked heads up with the room, standing by them with the phone: point one at the front wall by its own
+// pan / tilt and say so, check left and right, then check how far it turns and tilts (the desktop's Move card steps)
+function lineup(p) {
+  const heads = p.filter((l) => l.moves);
+  if (!heads.length) return '<div class="lbl small muted">Line up a moving head with the room</div><div class="small muted">Tap a moving head on the plan to pick it.</div>';
+  const ids = heads.map((l) => l.id).join(',');
+  const step = RM.step && RM.step.ids === ids ? RM.step.step : '';
+  const fronts = heads.every((l) => l.front), many = heads.length > 1;
+  const [pan, tilt] = heads[0].range;
+  const it = many ? 'the picked heads' : 'the head';
+  const nudge = (k, v) => `<button class="chip" data-ui="room-nudge:${k}:${v}">${v > 0 ? '+' : '−'}${Math.abs(v)}°</button>`;
+  const deg = (k, list, cur) => list.map((v) => `<button class="chip ${cur === v ? 'on' : ''}" data-ui="room-range:${k}:${v}">${v}°</button>`).join('');
+  const hint = !fronts ? `1.  Press "Lean level", then turn ${it} with the Pan buttons until the real light points at the front wall (the one you face), and press "This is the front".`
+    : step === 'front' ? `Front saved.  2.  Press "Point right": ${it} should turn to your right as you face the front.`
+    : step === 'right' ? `Is the real light pointing to your right? Then left and right are set. If it points left, press "Swap left ↔ right".`
+    : step === 'swapped' ? 'Swapped. Press "Point right" again to check.'
+    : `The front is set. Press "Point right" to check ${it} turns to your right as you face the front.`;
+  return `<div class="lbl small muted">Line up with the room${many ? ` (${heads.length} heads)` : ''}</div>
+    <div class="small">${esc(hint)}</div>
+    <div class="row"><button class="chip" data-ui="room-point:level">Lean level</button><span class="small muted">Pan</span>${nudge('pan', -45)}${nudge('pan', -5)}${nudge('pan', 5)}${nudge('pan', 45)}</div>
+    <div class="row"><span class="small muted">Tilt</span>${nudge('tilt', -10)}${nudge('tilt', 10)}</div>
+    <div class="row"><button class="chip ${fronts ? 'on' : ''}" data-ui="room-front" title="Point the head at the front wall first">This is the front</button>
+      <button class="chip" data-ui="room-point:right" ${fronts ? '' : 'disabled'} title="Level, to your right as you face the front">Point right</button>
+      <button class="chip ${heads.every((l) => l.mirror) ? 'on' : ''}" data-ui="room-swap" title="When a head goes left as you send it right">Swap left ↔ right</button></div>
+    <div class="lbl small muted">How far it moves</div>
+    <div class="small muted">${esc(many ? heads[0].label + ' t' : 'T')}urns ${pan}° and tilts ${tilt}°${heads[0].usual ? ' (the usual values: check them)' : ''}.</div>
+    <div class="small">3.  Press "Lean level": the light should point flat at a wall, not up or down. Not level? Pick the tilt that makes it level: bigger if it went past level, smaller if it didn't get there.</div>
+    <div class="row"><button class="chip ${RM.check === 'level' ? 'on' : ''}" data-ui="room-point:level">Lean level</button>${deg('tilt', [180, 190, 200, 210, 240, 270], tilt)}</div>
+    <div class="small">4.  Press "Half turn": it should face exactly the other way. If not, pick another pan number: bigger if it turned too far, smaller if not far enough.</div>
+    <div class="row"><button class="chip ${RM.check === 'half' ? 'on' : ''}" data-ui="room-point:half">Half turn</button>${deg('pan', [360, 450, 540, 630], pan)}</div>
+    <div class="small muted">All done? "Let go of where they point" (below) gives the heads back to the show and the Auto DJ.</div>`;
 }
 
 function propEditor(d) {
@@ -387,8 +425,8 @@ VIEWS.room = {
         <aside class="side card"><b id="room-picked" class="small"></b>
           <div class="lbl small muted">How it is mounted</div>
           <div class="row"><button class="chip" data-hang="0" data-ui="room-hang:0">On the floor / a table</button><button class="chip" data-hang="1" data-ui="room-hang:1">Hanging</button></div>
-          <div class="row"><button class="chip" data-ui="room-turn:-45">↺ Turn left</button><button class="chip" data-ui="room-turn:45">Turn right ↻</button>
-            <button class="chip" data-ui="room-front" title="Point the head at the front wall first">This is the front</button><button class="chip" data-ui="room-swap" title="When a head goes left as you send it right">Swap left ↔ right</button></div>
+          <div class="row"><button class="chip" data-ui="room-turn:-45">↺ Turn left</button><button class="chip" data-ui="room-turn:45">Turn right ↻</button></div>
+          <div id="room-lineup"></div>
           <div class="lbl small muted">Up against a wall (it never shines at it)</div>
           <div class="chips">${d.walls.map((w) => `<button class="chip" data-wall="${w.id}" data-ui="room-wall:${w.id}">${esc(w.name)}</button>`).join('')}</div>
           <div class="row"><button class="btn" data-ui="room-release" title="The show and the Auto DJ point them again">Let go of where they point</button></div>
@@ -405,8 +443,20 @@ UI['room-mode'] = (m) => { RM.mode = m; localStorage.setItem('room.mode', m); S.
 const roomPost = async (path, body = {}) => { await call(path, body); pollRoom(); };
 UI['room-hang'] = (on) => (sel().length ? roomPost('room/hang', { on: on === '1' }) : toast('Tap lights to pick them first'));
 UI['room-turn'] = (deg) => (sel().length ? roomPost('room/turn', { deg: +deg }) : toast('Tap lights to pick them first'));
-UI['room-front'] = () => (sel().length ? roomPost('room/front') : toast('Tap lights to pick them first'));
-UI['room-swap'] = () => (sel().length ? roomPost('room/swap') : toast('Tap lights to pick them first'));
+// the line-up steps go with the heads they were for
+const headIds = () => sel().filter((l) => l.moves).map((l) => l.id).join(',');
+const lineStep = (step) => { RM.step = { ids: headIds(), step }; };
+const picked = (f) => (sel().length ? f() : toast('Tap lights to pick them first'));
+UI['room-front'] = () => picked(async () => { if (await call('room/front')) lineStep('front'); RM.check = null; pollRoom(); });
+UI['room-swap'] = () => picked(async () => { if (await call('room/swap')) lineStep('swapped'); pollRoom(); });
+UI['room-nudge'] = (k, v) => picked(() => { RM.check = null; roomPost('room/nudge', { [k]: +v }); });
+UI['room-point'] = (to) => picked(async () => {
+  if (!(await call('room/point', { to }))) return;
+  if (to === 'right') lineStep('right');
+  RM.check = to === 'right' ? null : to;
+  pollRoom();
+});
+UI['room-range'] = (k, v) => picked(() => roomPost('room/range', { [k]: +v, check: RM.check || undefined }));
 UI['room-release'] = () => roomPost('room/release');
 UI['room-wall'] = (w) => {
   const p = sel(); if (!p.length) return toast('Tap lights to pick them first');
