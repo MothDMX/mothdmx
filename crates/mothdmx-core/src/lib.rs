@@ -36,3 +36,4 @@ pub mod view3d;
 pub mod model3d;
 pub mod bigscreen;
 pub mod share;
+pub mod update;

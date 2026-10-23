@@ -284,6 +284,10 @@ in step, fade out and back, one colour for all (or the nearest colour-wheel slot
   the [Discord](https://discord.gg/JQ5aVcgQ). They drag it onto MothDMX and it opens as a new location, with the
   fixtures you made in the Fixture Creator and your gobo pictures. AI keys, your DMX interface, ports, phone remote PIN
   and microphone never go in.
+- **Updates itself** (Update menu): it looks for a new version when it starts and every few hours, shows what's new,
+  and *Update now* fetches it, keeps the copy you had as `mothdmx-previous.exe` and starts again on the same location.
+  Nothing changes until you choose to. A copy built from a private fork updates from it with a read-only GitHub token,
+  kept encrypted on that computer.
 
 <p align="center">
   <img src="docs/images/fixture-creator.jpg" width="720" alt="The Fixture Creator's first step: Moving Head or LED PAR, with the AI helper button">
@@ -320,10 +324,13 @@ mothdmx [--show FILE] [--demo] [--fixtures DIR]
         [--artnet IP | --sacn [UNIVERSE] | --enttec PORT]
         [--headless] [--no-remote] [--remote-port N]
         [--web-port N] [--web-pin PIN] [--no-web] [--screens]
+        [--check-update] [--update]
 ```
 
 `--headless` runs the engine, outputs, Auto DJ and web remote without a window (a spare computer under the decks,
-driven from your phone). Flags apply to that run only.
+driven from your phone). Flags apply to that run only. `--check-update` says whether a new version is out (exit code
+2 when there is), `--update` fetches it and puts it in place (start MothDMX again to use it): handy for computers you
+look after from afar.
 
 ## DMX hardware
 
@@ -383,8 +390,9 @@ Codes 232 (a tapped beat), 664 (pause) and 295 (picked lights in / out) drive th
 
 ## AI and privacy
 
-Everything in MothDMX works without AI and without internet. The AI features are optional and use **your own key**
-(OpenAI, OpenRouter, or any OpenAI-compatible server, including one on your own network):
+Everything in MothDMX works without AI and without internet. Without AI set up, the only thing it asks online is
+GitHub, for a new version (switch that off in **Update → Update settings…**). The AI features are optional and use
+**your own key** (OpenAI, OpenRouter, or any OpenAI-compatible server, including one on your own network):
 
 - **Song plans and live looks** send the song's name, its tempo and energy, and a description of your lights, **never
   the sound**.

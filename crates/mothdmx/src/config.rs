@@ -36,6 +36,10 @@ pub struct AppConfig {
     /// Some(true) = always, Some(false) = never.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touch: Option<bool>,
+    /// Where new versions come from (Update), also for this computer: None = the build's own repository, looking
+    /// when MothDMX starts. The access token in it is encrypted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<mothdmx_core::update::UpdateSettings>,
 }
 
 /// A screen picked in Setup, told apart by its device path, name and Windows output (`ui::screens::find`).

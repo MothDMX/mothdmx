@@ -5,6 +5,7 @@
 //!            [--artnet IP | --sacn [UNIVERSE] | --enttec PORT]
 //!            [--headless] [--no-remote] [--remote-port N]
 //!            [--web-port N] [--web-pin PIN] [--no-web]
+//!            [--check-update] [--update]
 
 mod config;
 mod demo;
@@ -40,6 +41,8 @@ pub struct Options {
     pub web_live: Option<u16>,
     /// The first port the FreeStyler-style TCP remote listens on, when it started.
     pub tcp_live: Option<u16>,
+    /// Started by the copy it replaced (Update now): say so.
+    pub updated: bool,
 }
 
 /// The .fxt fixture library: a `Fixtures` folder next to the program, else where a FreeStyler
@@ -75,6 +78,7 @@ fn parse_args() -> anyhow::Result<Options> {
         migrate_settings: false,
         web_live: None,
         tcp_live: None,
+        updated: false,
     };
     let mut args = std::env::args().skip(1).peekable();
     while let Some(a) = args.next() {
@@ -100,13 +104,21 @@ fn parse_args() -> anyhow::Result<Options> {
                 o.interface = Some(InterfaceConfig::Sacn { universe: uni, unicast: None, priority: 100 });
             }
             "--enttec" => o.interface = Some(InterfaceConfig::EnttecPro { port: args.next().unwrap_or_default() }),
+            // the new version, started by the copy it replaced: wait until that one has let go of the interface and ports
+            "--after-update" => {
+                if let Some(pid) = args.next().and_then(|p| p.parse().ok()) {
+                    ui::wait_for_previous(pid);
+                }
+                o.updated = true;
+            }
+            "--check-update" | "--update" => std::process::exit(ui::update_from_command_line(a == "--update")),
             "--screens" => {
                 ui::screens::print_list();
                 std::process::exit(0);
             }
             "-h" | "--help" => {
                 println!(
-                    "mothdmx [--show FILE] [--fixtures DIR] [--demo] [--artnet IP | --sacn [UNI] | --enttec PORT] [--headless] [--no-remote] [--remote-port N] [--web-port N] [--web-pin PIN] [--no-web] [--screens]"
+                    "mothdmx [--show FILE] [--fixtures DIR] [--demo] [--artnet IP | --sacn [UNI] | --enttec PORT] [--headless] [--no-remote] [--remote-port N] [--web-port N] [--web-pin PIN] [--no-web] [--screens] [--check-update] [--update]"
                 );
                 std::process::exit(0);
             }

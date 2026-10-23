@@ -1,12 +1,16 @@
 //! Puts MothDMX's icon (assets/mothdmx.ico) into the Windows exe, so Explorer, the taskbar and shortcuts show it.
 //! Uses the resource compiler of the toolchain (`<target>-windres`, `llvm-windres` or `windres`); without one the exe
 //! builds anyway, with the default icon.
+//!
+//! Also stamps the commit the program is built from (`MOTHDMX_COMMIT` when the build sets it, else git's HEAD) and
+//! the repository it updates from (`MOTHDMX_UPDATE_REPO`, when the build names one) into it, for Update.
 
 use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/mothdmx.ico");
+    stamp();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -28,4 +32,33 @@ fn main() {
         }
     }
     println!("cargo:warning=no windres found: mothdmx.exe gets no icon");
+}
+
+/// `MOTHDMX_BUILT_FROM` (the commit) and `MOTHDMX_UPDATE_REPO` for `option_env!`.
+fn stamp() {
+    println!("cargo:rerun-if-env-changed=MOTHDMX_COMMIT");
+    println!("cargo:rerun-if-env-changed=MOTHDMX_UPDATE_REPO");
+    let commit = match std::env::var("MOTHDMX_COMMIT") {
+        Ok(c) => c.trim().to_string(),
+        Err(_) => git_head(),
+    };
+    println!("cargo:rustc-env=MOTHDMX_BUILT_FROM={commit}");
+    let repo = std::env::var("MOTHDMX_UPDATE_REPO").unwrap_or_default();
+    println!("cargo:rustc-env=MOTHDMX_UPDATE_REPO={}", repo.trim());
+}
+
+/// The checkout's commit, stamped again whenever it changes (empty without git). Changes not committed yet aren't
+/// seen: a release is built with `MOTHDMX_COMMIT` from a clean checkout.
+fn git_head() -> String {
+    let git = |args: &[&str]| {
+        Command::new("git").args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let Some(head) = git(&["rev-parse", "HEAD"]) else { return String::new() };
+    // HEAD, the branch it is on and the packed refs say when the commit changes
+    for name in ["HEAD", "packed-refs"].map(str::to_string).into_iter().chain(git(&["symbolic-ref", "-q", "HEAD"])) {
+        if let Some(p) = git(&["rev-parse", "--git-path", &name]) {
+            println!("cargo:rerun-if-changed={p}");
+        }
+    }
+    head
 }

@@ -31,6 +31,7 @@ mod stage;
 mod super_overrides;
 pub mod theme;
 mod titlebar;
+mod update;
 mod wheels;
 mod web_gobos;
 mod web_host;
@@ -39,6 +40,7 @@ mod widgets;
 pub use web_gobos::pictures as gobo_pictures;
 pub use web_gobos::{art as web_art, fixture_pictures};
 pub use web_host::{host as remote_host, location_names};
+pub use update::{from_command_line as update_from_command_line, wait_for as wait_for_previous};
 mod windows;
 
 use crate::Options;
@@ -86,6 +88,8 @@ pub struct Wins {
     pub creator: WinState,
     pub ai: WinState,
     pub stage: WinState,
+    /// Update → Check for updates / Update now / Update settings.
+    pub update: WinState,
 }
 
 pub struct App {
@@ -104,6 +108,8 @@ pub struct App {
     pub licences: licences::LicencesUi,
     /// The Share my setup window.
     pub share: windows::ShareUi,
+    /// Looking for, fetching and installing new versions (the Update menu and window).
+    pub update: update::UpdateUi,
     /// The middle of the window: Lights, Live, Shows or Buttons.
     pub view: MainView,
     /// Setup → Screen, and moving the window onto the screen picked there.
@@ -375,6 +381,7 @@ impl App {
                 "creator" => &mut w.creator,
                 "ai" => &mut w.ai,
                 "stage" => &mut w.stage,
+                "update" => &mut w.update,
                 "assistant" => {
                     w.creator.open = true;
                     open_assistant = true;
@@ -429,6 +436,7 @@ impl App {
                 share.open_on(std::env::var("MOTHDMX_OPEN").unwrap_or_default().split(',').any(|n| n.trim() == "shared"));
                 share
             },
+            update: update::UpdateUi::new(),
             // MOTHDMX_VIEW=live|shows|buttons opens that tab (screenshots)
             view: match std::env::var("MOTHDMX_VIEW").unwrap_or_default().as_str() {
                 "live" => MainView::Live,
@@ -493,6 +501,9 @@ impl App {
         if app.rt.engine.lock().unwrap().show.autodj.start_with_app && !app.loc_broken {
             app.start_autodj();
         }
+        if opts.updated {
+            app.status = format!("MothDMX is updated: this is {}.", update::version_words());
+        }
         if opts.migrate_settings {
             // settings from mothdmx.json (old versions) now belong to the location
             match app.persist_settings() {
@@ -505,6 +516,15 @@ impl App {
             }
         }
         app
+    }
+
+    /// Closing for an update: start the new version, which waits for this one to close.
+    fn start_new_version(&mut self) {
+        if let Some(exe) = self.update.restart.take() {
+            if let Err(e) = update::relaunch(&exe) {
+                eprintln!("could not start the new version {}: {e}", exe.display());
+            }
+        }
     }
 
     /// Folder holding fixtures made with the Fixture Creator.
@@ -750,7 +770,7 @@ impl App {
 
     // ------------------------------------------------------------- menus
 
-    /// File, Setup, Edit, Lights, Window and Help, in the menu row (`ribbon::show`).
+    /// File, Setup, Edit, Lights, Window, Update and Help, in the menu row (`ribbon::show`).
     fn menus(&mut self, ui: &mut egui::Ui) {
         use assets::Art;
         use ribbon::{art_check, art_item, check, item};
@@ -975,6 +995,7 @@ impl App {
                 ui.close_menu();
             }
         });
+        update::menu(self, ui);
         ui.menu_button("Help", |ui| {
             ribbon::menu_style(ui);
             if art_item(ui, &mut self.assets, Art::AppIcon, "About").clicked() {
@@ -1627,6 +1648,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.rt.stop_autodj();
         if self.loc_broken {
+            self.start_new_version();
             return;
         }
         if self.autosave && !self.discard_on_exit && self.location_unsaved().0 {
@@ -1635,6 +1657,7 @@ impl eframe::App for App {
             // only the settings; a location that was never saved isn't created (or remembered) on the way out
             self.save_settings();
         }
+        self.start_new_version();
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -1670,6 +1693,10 @@ impl eframe::App for App {
             licences::show(self, ctx);
             wheels::show_window(self, ctx);
             stage::show_window(self, ctx);
+        }
+        update::tick(self, ctx);
+        if !self.big.on {
+            update::window(self, ctx);
         }
         self.handle_manage(ctx);
         self.switch_scenes(ctx);

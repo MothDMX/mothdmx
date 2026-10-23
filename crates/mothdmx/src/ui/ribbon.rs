@@ -543,6 +543,12 @@ fn chip(ui: &mut Ui, dot: Color32, text: &str, max_w: f32) -> Response {
 /// Right side of the menu row: the DMX output, the location and what's playing (from any screen).
 fn status(app: &mut App, ui: &mut Ui) {
     ui.spacing_mut().item_spacing.x = 6.0;
+    if let Some(text) = app.update.chip() {
+        let tip = "A new version of MothDMX. Click to see what's new and update.";
+        if chip(ui, accent_dark(), &text, 150.0).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            app.w.update.open = true;
+        }
+    }
     let name = app.rt.output_name();
     let st = app.rt.output_status();
     let (dot, tip) = match &st.last_error {
