@@ -81,6 +81,8 @@ pub struct Wins {
     pub groups: WinState,
     pub setup: WinState,
     pub addfix: WinState,
+    /// Setup → DMX addresses: the lights as blocks on the DMX line, dragged to new addresses.
+    pub dmxmap: WinState,
     pub locations: WinState,
     /// File → Share my setup / Open a shared setup.
     pub share: WinState,
@@ -108,6 +110,8 @@ pub struct App {
     pub licences: licences::LicencesUi,
     /// The Share my setup window.
     pub share: windows::ShareUi,
+    /// The DMX addresses window.
+    pub dmx_map: windows::DmxMapUi,
     /// Looking for, fetching and installing new versions (the Update menu and window).
     pub update: update::UpdateUi,
     /// The middle of the window: Lights, Live, Shows or Buttons.
@@ -378,6 +382,7 @@ impl App {
                 "share" | "shared" => &mut w.share,
                 "about" => &mut w.about,
                 "addfix" => &mut w.addfix,
+                "dmxmap" => &mut w.dmxmap,
                 "creator" => &mut w.creator,
                 "ai" => &mut w.ai,
                 "stage" => &mut w.stage,
@@ -436,6 +441,7 @@ impl App {
                 share.open_on(std::env::var("MOTHDMX_OPEN").unwrap_or_default().split(',').any(|n| n.trim() == "shared"));
                 share
             },
+            dmx_map: windows::DmxMapUi::default(),
             update: update::UpdateUi::new(),
             // MOTHDMX_VIEW=live|shows|buttons opens that tab (screenshots)
             view: match std::env::var("MOTHDMX_VIEW").unwrap_or_default().as_str() {
@@ -832,6 +838,10 @@ impl App {
                 self.w.addfix.open = true;
                 ui.close_menu();
             }
+            if item(ui, "DMX addresses: drag lights to new addresses…").clicked() {
+                self.w.dmxmap.open = true;
+                ui.close_menu();
+            }
             if art_item(ui, &mut self.assets, Art::MakeFixture, "Fixture Creator…").clicked() {
                 self.w.creator.open = true;
                 ui.close_menu();
@@ -1110,6 +1120,11 @@ impl App {
         ui.separator();
         if item(ui, "Change patch startaddress").clicked() {
             self.w.addfix.open = true;
+            ui.close_menu();
+        }
+        if item(ui, "Show it on the DMX line…").clicked() {
+            self.dmx_map.pick(sel.first().copied());
+            self.w.dmxmap.open = true;
             ui.close_menu();
         }
     }

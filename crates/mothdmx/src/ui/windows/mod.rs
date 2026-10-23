@@ -4,11 +4,13 @@
 pub(super) mod about;
 mod addfix;
 mod cue;
+mod dmxmap;
 mod panels;
 mod sequence;
 mod setup;
 mod share;
 
+pub use dmxmap::DmxMapUi;
 pub use share::ShareUi;
 
 
@@ -269,6 +271,7 @@ pub fn show_all(app: &mut App, ctx: &egui::Context) {
     panels::master(app, ctx);
     setup::setup(app, ctx);
     addfix::addfix(app, ctx);
+    dmxmap::dmxmap(app, ctx);
     about::locations(app, ctx);
     about::about(app, ctx);
     share::share_window(app, ctx);

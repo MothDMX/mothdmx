@@ -407,6 +407,31 @@ impl Engine {
         (p.elapsed * 1000.0 / st.scene_ms.max(1) as f64).clamp(0.0, 1.0) as f32
     }
 
+    /// Give lights new places on the DMX line (`(id, universe, start address)`). The values set on them now go with
+    /// them (the programmer is kept by DMX channel), so nothing jumps onto the lights that take their old channels.
+    pub fn readdress(&mut self, moves: &[(u32, usize, u16)]) {
+        let mut carried = Vec::new();
+        for &(id, ..) in moves {
+            let Some(f) = self.show.fixture(id) else { continue };
+            for c in 0..self.show.def_of(f).channel_count() {
+                if let Some(v) = self.programmer.remove(&f.slot(c)) {
+                    carried.push((id, c, v));
+                }
+            }
+        }
+        for &(id, universe, address) in moves {
+            if let Some(f) = self.show.patch.iter_mut().find(|f| f.id == id) {
+                f.universe = universe;
+                f.address = address.max(1);
+            }
+        }
+        for (id, c, v) in carried {
+            if let Some(s) = self.fixture_slot(id, c) {
+                self.programmer.insert(s, v);
+            }
+        }
+    }
+
     pub fn set_channel(&mut self, id: u32, ch: usize, value: u8) {
         if let Some(s) = self.fixture_slot(id, ch) {
             self.programmer.insert(s, value);
@@ -1998,6 +2023,21 @@ mod tests {
     }
 
     use super::*;
+
+    /// A light moved on the DMX line takes the values set on it along, and the light now on its old channels
+    /// doesn't get them.
+    #[test]
+    fn values_set_on_a_light_go_with_it_to_new_addresses() {
+        let mut show = Show::default();
+        let d = show.add_def(FixtureDef::generic_rgb());
+        let ids = show.patch_fixtures(d, 2, 0, Some(1));
+        let mut e = Engine::new(show);
+        e.set_channel(ids[0], 0, 200);
+        e.readdress(&[(ids[0], 0, 4), (ids[1], 0, 1)]);
+        assert_eq!(e.show.fixture(ids[0]).unwrap().address, 4);
+        assert_eq!(e.programmer.get(&3), Some(&200));
+        assert_eq!(e.programmer.get(&0), None);
+    }
 
     /// A show on a timeline plays its scenes as time goes by, fading the top track in over the one below.
     #[test]

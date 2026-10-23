@@ -22,6 +22,7 @@ const DONE: Color32 = Color32::from_rgb(0x2E, 0xA0, 0x5A);
 #[derive(Default)]
 struct Out {
     open_creator: bool,
+    open_map: bool,
     close: bool,
     status: Option<String>,
 }
@@ -75,6 +76,9 @@ pub(super) fn addfix(app: &mut App, ctx: &egui::Context) {
     }
     if out.open_creator {
         app.w.creator.open = true;
+    }
+    if out.open_map {
+        app.w.dmxmap.open = true;
     }
     if let Some(msg) = out.status {
         app.status = msg;
@@ -728,7 +732,11 @@ fn lights_card(ui: &mut Ui, cx: &mut Cx) {
             m::hint(ui, "Nothing here yet. The lights you add show up here, each with its DMX address.");
             return;
         }
-        m::hint(ui, "Click a light to change its DMX address or its options, or to remove it.");
+        m::hint(ui, "Click a light to change its DMX address or its options, or to remove it. Or drag them along the DMX line:");
+        let mini = super::dmxmap::mini_line(ui, &cx.e.show);
+        if mini.clicked() | m::action(ui, "Arrange them on the DMX line…", false).on_hover_text("Drag lights to new addresses; the lights in the way move along").clicked() {
+            cx.out.open_map = true;
+        }
         // lights sharing addresses
         let sharing: Vec<usize> = (0..n).filter(|&r| !over[r].is_empty()).collect();
         if !sharing.is_empty() {
@@ -860,7 +868,7 @@ fn light_details(ui: &mut Ui, cx: &mut Cx, r: usize, over: &[Vec<usize>]) {
         };
         if let Some(f) = free.filter(|f| *f != addr as usize && !over[r].is_empty()) {
             if m::pill(ui, &format!("Use a free one ({f})"), false).on_hover_text("The first addresses no other light uses").clicked() {
-                cx.e.show.patch[r].address = f as u16;
+                cx.e.readdress(&[(id, uni, f as u16)]);
                 cx.s.start_text = f.to_string();
             }
         }
@@ -868,7 +876,7 @@ fn light_details(ui: &mut Ui, cx: &mut Cx, r: usize, over: &[Vec<usize>]) {
     let typed = cx.s.start_text.trim().parse::<u16>().ok();
     if submit {
         if let Some(a) = typed.filter(|a| *a >= 1 && *a as usize + n - 1 <= 512) {
-            cx.e.show.patch[r].address = a;
+            cx.e.readdress(&[(id, uni, a)]);
             if r + 1 < cx.e.show.patch.len() {
                 cx.s.patch_row = Some(r + 1);
                 cx.s.start_text = (a as usize + n).to_string();
