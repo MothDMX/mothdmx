@@ -1445,6 +1445,7 @@ pub fn design(b: &Brief, rng: &mut dyn FnMut() -> u64) -> Recipe {
             r.punch = punchy(b, r.movement, rng());
         }
         lasers_and_machines(&mut r, b, rng);
+        prism_most_of_the_time(&mut r, b, rng);
         return r;
     }
     // a party theme's own looks (the AI designed them for it)
@@ -1461,6 +1462,7 @@ pub fn design(b: &Brief, rng: &mut dyn FnMut() -> u64) -> Recipe {
                 r.punch = punchy(b, r.movement, rng());
             }
             lasers_and_machines(&mut r, b, rng);
+            prism_most_of_the_time(&mut r, b, rng);
             return r;
         }
     }
@@ -1480,6 +1482,7 @@ pub fn design(b: &Brief, rng: &mut dyn FnMut() -> u64) -> Recipe {
             r.punch = punchy(b, r.movement, rng());
         }
         lasers_and_machines(&mut r, b, rng);
+        prism_most_of_the_time(&mut r, b, rng);
         return r;
     }
     // then now and then a look the AI designed for this room (any song)
@@ -1495,6 +1498,7 @@ pub fn design(b: &Brief, rng: &mut dyn FnMut() -> u64) -> Recipe {
             r.punch = punchy(b, r.movement, rng());
         }
         lasers_and_machines(&mut r, b, rng);
+        prism_most_of_the_time(&mut r, b, rng);
         return r;
     }
     // the looks it may choose from: a party theme's own (the others only when none of them fits this part of the song),
@@ -1519,6 +1523,11 @@ pub fn design(b: &Brief, rng: &mut dyn FnMut() -> u64) -> Recipe {
     let fresh: Vec<&Template> = pool.iter().copied().filter(|t| new_style(t.texture)).collect();
     if !fresh.is_empty() {
         pool = fresh;
+    }
+    // a new colour scheme every look: not one whose only scheme is the one just played (while others fit)
+    let new_colours: Vec<&Template> = pool.iter().copied().filter(|t| t.schemes.iter().any(|s| Some(*s) != b.last_scheme)).collect();
+    if !new_colours.is_empty() {
+        pool = new_colours;
     }
     // take turns: a look led by something else than the last one is three times as likely; then the user's taste
     let taste = b.taste;
@@ -1622,23 +1631,8 @@ fn dress(r: &mut Recipe, b: &Brief, always_gobo: bool, rng: &mut dyn FnMut() -> 
         }
     }
     if b.rig.prisms {
-        let base = match b.cat {
-            Cat::Calm => 0.15,
-            Cat::Breakdown | Cat::Groove | Cat::Build => 0.3,
-            Cat::Peak => 0.45,
-            Cat::Drop => 0.5,
-        };
-        let w = b.taste.weight("prism:on").max(b.taste.weight("prism:spin")).max(b.taste.weight("prism:hits"));
-        r.prism = if chance(base, w, rng()) {
-            match (r.texture, calm) {
-                (Texture::Flash, false) => PrismUse::Hits,
-                (_, true) => PrismUse::Spin,
-                _ if rng() % 2 == 0 => PrismUse::Spin,
-                _ => PrismUse::On,
-            }
-        } else {
-            PrismUse::Off
-        };
+        r.prism = PrismUse::Off;
+        prism_most_of_the_time(r, b, rng);
     }
     if gobos == super::themes::GoboUse::Never {
         r.gobo = false;
@@ -1658,6 +1652,33 @@ fn dress(r: &mut Recipe, b: &Brief, always_gobo: bool, rng: &mut dyn FnMut() -> 
         BeamSize::Tight
     } else {
         BeamSize::Normal
+    };
+}
+
+/// The prism in about four looks in five where the heads have one (a beam split into several covers far more of the
+/// room than one tight beam): a little less in calm parts, more at the peaks; turning in calm ones, now and then in and
+/// out every bar in flashy ones. Looks that already say what the prism does keep it; "Not this one" on prism looks makes
+/// it rarer (the taste).
+fn prism_most_of_the_time(r: &mut Recipe, b: &Brief, rng: &mut dyn FnMut() -> u64) {
+    if !b.rig.prisms || r.prism != PrismUse::Off {
+        return;
+    }
+    let calm = matches!(b.cat, Cat::Calm | Cat::Breakdown);
+    let base = match b.cat {
+        Cat::Calm => 0.72,
+        Cat::Breakdown | Cat::Groove | Cat::Build => 0.8,
+        Cat::Peak | Cat::Drop => 0.86,
+    };
+    let w = b.taste.weight("prism:on").max(b.taste.weight("prism:spin")).max(b.taste.weight("prism:hits"));
+    let p = base * w / (base * w + (1.0 - base));
+    if (rng() % 1000) as f64 / 1000.0 >= p {
+        return;
+    }
+    r.prism = match (r.texture, calm) {
+        (Texture::Flash, false) if rng() % 3 == 0 => PrismUse::Hits,
+        (_, true) => PrismUse::Spin,
+        _ if rng() % 2 == 0 => PrismUse::Spin,
+        _ => PrismUse::On,
     };
 }
 

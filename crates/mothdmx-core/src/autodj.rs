@@ -1229,28 +1229,71 @@ const HANG_UP: f32 = 0.45;
 /// How far from right under (over) a head its beam keeps on the floor (ceiling), metres.
 const UNDER: f32 = 0.8;
 
-/// `x` as it is in the middle, easing off towards ±1 past ±0.7 (never past it): a move that would go past the floor's
-/// edge slows down along it.
-fn soft_edge(x: f32) -> f32 {
-    const KNEE: f32 = 0.7;
-    if x.abs() <= KNEE {
-        x
-    } else {
-        x.signum() * (KNEE + (1.0 - KNEE) * ((x.abs() - KNEE) / (1.0 - KNEE)).tanh())
-    }
-}
-
 /// `x` as it is in the middle and, past ±0.7, turning back at the floor's edge (always moving): a move that would go
 /// past the edge slows into it, turns and comes back while it carries on outwards, instead of sitting at the edge.
 fn fold_edge(x: f32) -> f32 {
-    const KNEE: f32 = 0.7;
-    const C: f32 = 1.0 - KNEE;
-    if x.abs() <= KNEE {
+    turn_back(x, 0.7, 1.0)
+}
+
+/// `x` as it is up to ±`knee`, then bouncing off ±`top` and coming back while it carries on outwards (to `knee` less
+/// as far again, then out again). A straight bounce, not a slowing curve: a move whose own turning point fell where the
+/// curve turned back sat still there for seconds (the heads' motors round the corner off).
+fn turn_back(x: f32, knee: f32, top: f32) -> f32 {
+    let c = top - knee;
+    if x.abs() <= knee {
+        return x;
+    }
+    let w = ((x.abs() - knee) / c + 1.0).rem_euclid(4.0);
+    x.signum() * (knee + c * (1.0 - (w - 2.0).abs()))
+}
+
+/// `x` as it is up to ±`knee`, then easing off towards ±`top` (never past it).
+fn ease_to(x: f32, knee: f32, top: f32) -> f32 {
+    if x.abs() <= knee {
         x
     } else {
-        x.signum() * (KNEE + C * ((x.abs() - KNEE) / C).sin())
+        x.signum() * (knee + (top - knee) * ((x.abs() - knee) / (top - knee)).tanh())
     }
 }
+
+/// The pan / tilt for `want` that the head (at `from`, its motors as `motors` say) reaches without its beam passing
+/// through a keep-out area on the way: the same angles, round the other way (a full turn of pan) or flipped over (half a
+/// turn of pan, tilt the other side), the quickest clear one; `want` when none is.
+fn clear_way(mount: &crate::fixture::Mount, zones: &[crate::fixture::Zone], r: Range, from: crate::motion::Head, want: (f32, f32), motors: HeadSpeed) -> (f32, f32) {
+    let inside = |a: (f32, f32)| crate::moves::keep_out_angles(mount, zones, r, a) != a;
+    let (pan, tilt, accel) = motors.limits();
+    // the path the motors take there (each axis at its own speed), checked every tenth of a second
+    let clear = |to: (f32, f32)| {
+        let mut h = from;
+        for _ in 0..40 {
+            h.pan.step_with(to.0, 0.1, pan, accel);
+            h.tilt.step_with(to.1, 0.1, tilt, accel);
+            if inside(h.angles()) {
+                return false;
+            }
+            if h.angles() == to {
+                return true;
+            }
+        }
+        true
+    };
+    let fits = |a: (f32, f32)| a.0.abs() <= r.pan / 2.0 && a.1.abs() <= r.tilt / 2.0;
+    let far = |a: (f32, f32)| ((a.0 - from.pan.pos) / pan).abs().max(((a.1 - from.tilt.pos) / tilt).abs());
+    let mut ways = vec![want, (want.0 + 360.0, want.1), (want.0 - 360.0, want.1), (want.0 + 180.0, -want.1), (want.0 - 180.0, -want.1)];
+    ways.retain(|a| fits(*a));
+    ways.sort_by(|a, b| far(*a).total_cmp(&far(*b)));
+    if clear(want) {
+        return want;
+    }
+    ways.into_iter().find(|a| clear(*a)).unwrap_or(want)
+}
+
+/// Hanging heads over the dance floor: most looks keep their beams on its middle (they turn back well before the
+/// floor's edges, and move a little bigger to fill it); one look in four goes out wide, into the corners and up the
+/// lower part of the walls. (`u` across, `v` deep, as in `AutoDj::surface`: ±1 the floor's edges.)
+const DANCE_FLOOR: (f32, f32) = (0.55, 0.92);
+const OUT_WIDE: (f32, f32) = (0.95, 1.5);
+const DANCE_FLOOR_GAIN: f32 = 1.15;
 
 impl AutoDj {
     fn rand(&mut self) -> u64 {
@@ -2900,13 +2943,16 @@ impl AutoDj {
             looks::Movement::FlyOut | looks::Movement::Around | looks::Movement::Fall | looks::Movement::Leaf | looks::Movement::Rise | looks::Movement::Rocket
         );
         let folds = lamp.role == Role::Ceiling && surf == looks::Surface::Own && !walls;
+        // mostly the dance floor, one look in four out wide (`DANCE_FLOOR`)
+        let wide = look.seed % 4 == 0;
+        let (knee, top) = if wide { OUT_WIDE } else { DANCE_FLOOR };
+        let gain = if folds && !wide { gain * DANCE_FLOOR_GAIN } else { gain };
         // (turning back at the edge, a move round a point past it would spend half its round folded onto the edge:
         // its middle comes in to where the folding starts)
-        let (u0, v0) = if folds && moving { (u0.clamp(-0.7, 0.7), v0.min(0.6)) } else { (u0, v0) };
-        let (mut u, mut v) = (u0 * fan + du * gain, v0 + dv * gain);
+        let (mut u, mut v) = if folds { ((u0 * fan).clamp(-knee, knee), v0.clamp(-knee, knee)) } else { (u0 * fan, v0) };
+        (u, v) = (u + du * gain, v + dv * gain);
         if folds {
-            let edge = if moving { fold_edge } else { soft_edge };
-            (u, v) = (edge(u), edge(v));
+            (u, v) = if moving { (turn_back(u, knee, top), turn_back(v, knee, top)) } else { (ease_to(u, knee, top), ease_to(v, knee, top)) };
         }
         // (past the back of the room is no wall to carry on up: the beam would sit at the back edge)
         if moving && v < 0.0 {
@@ -3508,6 +3554,11 @@ impl AutoDj {
             let range = Range::of(d);
             let was = self.heads.get(&f.id).copied();
             let want = beam::aim(local, range, was.map(|h| h.angles()).unwrap_or((0.0, 0.0)));
+            // a head kept off a wall: a way there that never sweeps through it (the keep-out would snap it across)
+            let want = match was {
+                Some(h) if !f.keep_out.is_empty() => clear_way(&mount, &f.keep_out, range, h, want, self.motors),
+                _ => want,
+            };
             let a = match was {
                 Some(mut h) => {
                     let (pan, tilt, accel) = self.motors.limits();
@@ -4296,14 +4347,138 @@ mod tests {
 
     #[test]
     fn moves_ease_off_at_the_floors_edge() {
-        assert_eq!(soft_edge(0.5), 0.5);
-        assert!(soft_edge(0.9) > 0.8 && soft_edge(0.9) < 0.9);
-        assert!(soft_edge(-3.0) > -1.0 && soft_edge(-3.0) < -0.99);
-        assert!(soft_edge(1.2) > soft_edge(1.1));
+        let (knee, top) = DANCE_FLOOR;
+        assert_eq!(ease_to(0.3, knee, top), 0.3);
+        assert!(ease_to(0.7, knee, top) > knee && ease_to(0.7, knee, top) < 0.7);
+        assert!(ease_to(-3.0, knee, top) > -top && ease_to(-3.0, knee, top) < -top + 0.01);
+        assert!(ease_to(1.2, knee, top) > ease_to(1.1, knee, top));
+        assert!((60..400).map(|k| turn_back(k as f32 / 100.0, knee, top)).all(|x| (0.0..=top).contains(&x)), "never past the top");
         // always moving: it turns back at the edge instead
         assert_eq!(fold_edge(0.5), 0.5);
         assert!((71..400).map(|k| fold_edge(k as f32 / 100.0)).all(|x| (0.39..=1.0).contains(&x)), "never past the edge, never far back in");
         assert!(fold_edge(1.6) < fold_edge(1.17) - 0.2, "it comes back in");
+    }
+
+    /// Heads up against the back wall never swing through it: the keep-out area would snap them across, faster than
+    /// any head can turn; the Auto DJ takes a way round that stays clear (`clear_way`).
+    #[test]
+    fn heads_by_the_back_wall_never_jump_across_it() {
+        // the user's home: a 6 m square room, the heads (tilting 180°) hanging 30 cm from the back wall
+        let (mut e, heads, _, _) = rig();
+        e.show.stage = Stage { width: 6.0, depth: 6.0, height: 2.4, ..Stage::default() };
+        e.show.library[0].tilt_range = Some(180);
+        for (k, f) in e.show.patch.iter_mut().filter(|f| heads.contains(&f.id)).enumerate() {
+            f.mount.pos = Some([-2.0 + 1.35 * k as f32, -2.7, 2.3]);
+            crate::moves::set_against(&mut f.keep_out, crate::moves::Preset::WallBehind, true);
+        }
+        e.start_autodj();
+        let (pan, tilt, _) = HeadSpeed::Medium.limits();
+        let mut frames = Vec::new();
+        for k in 0..10 {
+            frames.extend(play(&mut e, music(126.0, 0.6 - 0.35 * (k as f32 * 0.5 * std::f32::consts::PI).cos()), 30.0));
+        }
+        // looks round the middle, whose paths cross right under the heads, where the pan turns fastest
+        for name in ["Tunnel", "Spotlight solo", "Searchlights", "Vortex"] {
+            assert!(e.autodj_play_look(name), "{name}");
+            frames.extend(play(&mut e, music(126.0, 0.8), 20.0));
+        }
+        for &id in &heads {
+            let f = e.show.fixture(id).unwrap();
+            let range = Range::of(e.show.def_of(f));
+            let angles = |out: &[u8]| {
+                let v = |c: usize| out[f.slot(c)] as f32;
+                range.angles(((v(0) * 256.0 + v(1)) / 65535.0, (v(2) * 256.0 + v(3)) / 65535.0))
+            };
+            for w in frames.windows(2) {
+                let (a, b) = (angles(&w[0]), angles(&w[1]));
+                let (dp, dt) = ((b.0 - a.0).abs() / 0.025, (b.1 - a.1).abs() / 0.025);
+                assert!(dp <= pan * 1.02 + 1.0 && dt <= tilt * 1.02 + 1.0, "head {id} jumped: {dp:.0}°/s pan, {dt:.0}°/s tilt");
+            }
+        }
+    }
+
+    /// Hanging heads light the dance floor most of the time (the middle of the floor in front of them), and now and then
+    /// go out wide: the floor's edges, its far corners and the lower part of the walls.
+    #[test]
+    fn hanging_heads_mostly_light_the_dance_floor() {
+        let (mut e, heads, _, _) = rig();
+        e.start_autodj();
+        let st = e.show.stage.clone();
+        let places = crate::room::places(&e.show);
+        let head_at: HashMap<u32, Vec3> = e.show.patch.iter().zip(places).map(|(f, p)| (f.id, crate::room::head_of(&st, p, &f.mount))).collect();
+        let (mut middle, mut edge, mut walls) = (0usize, 0usize, 0usize);
+        let mut corners = [false; 2];
+        for energy in [0.4, 0.7, 0.95, 0.6, 0.85, 0.5, 0.9, 0.7] {
+            for f in play(&mut e, music(126.0, energy), 30.0) {
+                for &id in &heads {
+                    if f[slot(&e, id, 4)] < 20 {
+                        continue;
+                    }
+                    let Some(q) = st.exit(head_at[&id], beam_dir(&e, &f, id)) else { continue };
+                    if q[2] > 0.05 {
+                        walls += 1;
+                        continue;
+                    }
+                    // the floor in front of the heads, across (-1..1) and from just in front of them (0) to the front wall (1)
+                    let (y0, y1) = (head_at[&id][1] + 0.5, st.depth / 2.0);
+                    let (fx, fy) = (q[0] / (st.width / 2.0), (q[1] - y0) / (y1 - y0));
+                    if fx.abs() < 0.7 && (0.15..0.85).contains(&fy) {
+                        middle += 1;
+                    } else {
+                        edge += 1;
+                    }
+                    if fx.abs() > 0.75 && fy > 0.75 {
+                        corners[(fx > 0.0) as usize] = true;
+                    }
+                }
+            }
+        }
+        let floor = (middle + edge) as f32;
+        let (m, ed, w) = (middle as f32 / floor, edge as f32 / floor, walls as f32 / (floor + walls as f32));
+        // (the middle is about half the floor's area)
+        assert!(m > 0.65, "mostly the middle of the dance floor: {m:.2}");
+        assert!(ed > 0.1, "the edges now and then: {ed:.2}");
+        assert!(w > 0.005 && w < 0.3, "the lower walls now and then: {w:.3}");
+        assert_eq!(corners, [true, true], "both far corners");
+    }
+
+    /// Heads with a prism have it in about four looks in five: one tight beam covers little of the room.
+    #[test]
+    fn the_prism_is_in_most_of_the_time() {
+        let mut show = Show::default();
+        show.stage = Stage { width: 5.0, depth: 4.0, height: 2.5, ..Stage::default() };
+        let mut d = head();
+        let range = |from, to, label: &str| crate::fixture::ChannelRange { from, to, label: label.into() };
+        d.channels.push(ChannelDef {
+            ranges: vec![range(0, 7, "Closed"), range(8, 127, "Open"), range(128, 255, "Prism rotation slow to fast")],
+            ..ch("Prism", R::Prism)
+        });
+        let prism = extras::prism(&d).unwrap();
+        let h = show.add_def(d);
+        let mut heads = Vec::new();
+        for k in 0..4 {
+            let id = show.patch_fixtures(h, 1, 0, Some(1 + 10 * k as u16))[0];
+            show.patch.iter_mut().find(|f| f.id == id).unwrap().mount = Mount { hanging: true, pos: Some([-1.8 + 1.2 * k as f32, -1.7, 2.45]), ..Mount::default() };
+            heads.push(id);
+        }
+        let mut e = Engine::new(show);
+        e.start_autodj();
+        let (mut lit, mut split) = (0usize, 0usize);
+        for energy in [0.3, 0.6, 0.9, 0.5, 0.95, 0.7, 0.4, 0.8, 0.6, 0.9] {
+            for f in play(&mut e, music(126.0, energy), 30.0) {
+                for &id in &heads {
+                    if f[slot(&e, id, 4)] < 20 {
+                        continue;
+                    }
+                    lit += 1;
+                    if prism.off.iter().all(|&(c, v)| f[slot(&e, id, c)] != v) {
+                        split += 1;
+                    }
+                }
+            }
+        }
+        let share = split as f32 / lit as f32;
+        assert!((0.68..0.93).contains(&share), "the prism in {share:.2} of the time");
     }
 
     /// Always moving: through a set at calm, groove and peak energy every lit head keeps moving and the wall lights keep
