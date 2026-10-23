@@ -528,5 +528,18 @@ details.chans[open] { display: grid; gap: 10px; }
 .wiz { display: grid; gap: 12px; max-width: 560px; }
 .wiz p { margin: 0; font-size: 16px; line-height: 1.4; }
 .wiz .btn { width: 100%; }
-.wiz-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px; }
 .wiz-list { display: grid; gap: 4px; font-size: 14px; }
+.wiz-pick { display: grid; gap: 8px; }
+.wiz-item { display: flex; align-items: center; gap: 12px; text-align: left; padding: 12px 14px; min-height: 60px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font: inherit; }
+.wiz-item small { display: block; color: var(--muted); font-size: 13px; }
+.wiz-item.on { border-color: var(--live); }
+.wiz-box { flex: none; width: 28px; height: 28px; border-radius: 8px; border: 2px solid var(--line); display: grid; place-items: center; font-weight: 700; }
+.wiz-item.on .wiz-box { background: var(--live); border-color: var(--live); color: var(--live-ink); }
+.wiz-pad { width: min(100%, 320px); justify-self: center; touch-action: none; user-select: none; }
+.pad-disc { fill: var(--surface-2); stroke: var(--line); stroke-width: 0.02; }
+.pad-ring { fill: none; stroke: var(--muted); stroke-width: 0.015; stroke-dasharray: 0.05 0.04; }
+.pad-mid { stroke: var(--muted); stroke-width: 0.015; }
+.pad-arm { stroke: var(--live); stroke-width: 0.03; stroke-linecap: round; opacity: 0.6; }
+.pad-dot { fill: var(--live); stroke: var(--surface); stroke-width: 0.03; }
+.pad-lab { fill: var(--muted); font-weight: 700; }

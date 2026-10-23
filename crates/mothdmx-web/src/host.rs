@@ -6,7 +6,7 @@
 //! DMX output and a few settings.
 
 use mothdmx_core::engine::Engine;
-use mothdmx_core::fixture::FixtureDef;
+use mothdmx_core::fixture::{ChannelRole as R, FixtureDef};
 use mothdmx_core::output::InterfaceConfig;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -327,7 +327,8 @@ pub fn keep_custom(def: &FixtureDef) {
     }
 }
 
-/// How far one of the user's own fixtures turns and tilts changed in the location: its file follows.
+/// How far one of the user's own fixtures turns and tilts, or which channels aim it, changed in the location: its
+/// file follows (its other fields as the file has them).
 pub fn keep_ranges(def: &FixtureDef) -> Result<(), String> {
     let h = host()?;
     let (dir, _) = h.share_dirs();
@@ -335,9 +336,17 @@ pub fn keep_ranges(def: &FixtureDef) -> Result<(), String> {
         return Ok(());
     }
     let (pan, tilt) = (def.pan_range, def.tilt_range);
+    let aim = [R::Pan, R::PanFine, R::Tilt, R::TiltFine];
+    let roles: Vec<R> = def.channels.iter().map(|c| c.role).collect();
     mothdmx_core::custom::update(&dir, def, |d| {
         d.pan_range = pan;
         d.tilt_range = tilt;
+        // the aiming channels as the location has them (one may have become "Generic": it did nothing)
+        for (c, r) in d.channels.iter_mut().zip(roles) {
+            if aim.contains(&c.role) || aim.contains(&r) {
+                c.role = r;
+            }
+        }
     })
     .map(|_| ())
     .map_err(|e| e.to_string())

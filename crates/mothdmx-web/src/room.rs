@@ -32,6 +32,19 @@ fn wall_keys(a: Against) -> Vec<&'static str> {
 
 /// The room, its things and every light with where its beam lands (GET /api/room, a few times a second while the
 /// Room screen is open).
+/// The channels that aim a head.
+const AXES: [R; 4] = [R::Pan, R::PanFine, R::Tilt, R::TiltFine];
+
+/// A head's aiming channels: [channel, role, name] each (the line-up wizard moves them one at a time).
+fn axes(d: &FixtureDef) -> Vec<Value> {
+    d.channels.iter().enumerate().filter(|(_, c)| AXES.contains(&c.role)).map(|(i, c)| json!([i, c.role, c.name])).collect()
+}
+
+/// The pad's rim, degrees from straight out of the top (its dashed ring is level), as on the desktop's Move card.
+fn edge_of(r: beam::Range) -> f32 {
+    (r.tilt / 2.0).max(90.0)
+}
+
 pub fn state(e: &Engine) -> Value {
     let st = &e.show.stage;
     let lights: Vec<Value> = view3d::lights(e)
@@ -40,11 +53,15 @@ pub fn state(e: &Engine) -> Value {
             let f = e.show.fixture(l.id);
             let against = f.map(|f| Against::of(&f.keep_out)).unwrap_or_default();
             let lands = if l.lit() || l.moving { st.hit(l.head, l.dir).map(p3) } else { None };
+            // where the head is sent, on the line-up pad
+            let disc = Disc::mounted(edge_of(l.range), &l.mount).point(beam::direction(l.at));
             json!({
                 "id": l.id, "label": l.label, "pos": p3(l.pos), "head": p3(l.head), "lands": lands,
                 "colour": format!("#{:02x}{:02x}{:02x}", l.colour[0], l.colour[1], l.colour[2]), "bright": r2(l.bright),
                 "moves": l.moving, "hanging": l.mount.hanging, "front": l.mount.front.is_some(), "placed": f.is_some_and(|f| f.mount.pos.is_some()),
                 "mirror": l.mount.mirror, "range": [l.range.pan, l.range.tilt], "kind": l.def,
+                "edge": edge_of(l.range), "disc": [r2(disc.0), r2(disc.1)],
+                "axes": if l.moving { e.show.library.get(l.def).map(axes).unwrap_or_default() } else { Vec::new() },
                 "usual": l.moving && e.show.library.get(l.def).is_some_and(|d| d.pan_range.is_none() && d.tilt_range.is_none()),
                 "walls": wall_keys(against), "selected": e.selected.contains(&l.id),
             })
@@ -407,6 +424,78 @@ pub fn apply(e: &mut Engine, seg: &[&str], b: &Value) -> Option<Result<Value, St
             }
             Ok(json!({"ok": true, "message": format!("{done} light{} know{} where the front is", if done == 1 { "" } else { "s" }, if done == 1 { "s" } else { "" })}))
         })(),
+        ["room", "disc"] => {
+            // the pad seen from above, as on the desktop's Move card: x right, y down (towards the back once the front
+            // is set), radius 1 = `edge_of`; the picked heads go the nearest way there
+            let (x, y) = (num("x").unwrap_or(0.0), num("y").unwrap_or(0.0));
+            let k = x.hypot(y).max(1.0);
+            for id in ids_of(e, b) {
+                let Some(f) = e.show.fixture(id) else { continue };
+                let d = e.show.def_of(f).clone();
+                if !d.body().moves() {
+                    continue;
+                }
+                let r = beam::Range::of(&d);
+                let dir = Disc::mounted(edge_of(r), &f.mount).direction((x / k, y / k));
+                let a = beam::aim(dir, r, r.angles(view3d::pos_of16(view3d::aim16(e, id, &d))));
+                write_aim(e, id, &d, r.positions(a));
+            }
+            ok
+        }
+        ["room", "axes"] => (|| {
+            // which channel really turns the arm (pan), tips the head (tilt) or fine-tunes them, as the user saw it: the
+            // picked heads' kind of light changes, kept in the user's own fixture file by the caller
+            let list = b.get("roles").and_then(|v| v.as_array()).ok_or("missing 'roles': [[channel, Pan|PanFine|Tilt|TiltFine|Generic], ..]")?;
+            let mut want: Vec<(usize, R)> = Vec::new();
+            for x in list {
+                let ch = x.get(0).and_then(|v| v.as_u64()).ok_or("each role is [channel, role]")? as usize;
+                let role: R = x.get(1).cloned().and_then(|v| serde_json::from_value(v).ok()).ok_or("a role is Pan, PanFine, Tilt, TiltFine or Generic")?;
+                if role != R::Generic && !AXES.contains(&role) {
+                    return Err("a role is Pan, PanFine, Tilt, TiltFine or Generic".into());
+                }
+                want.push((ch, role));
+            }
+            for r in AXES {
+                if want.iter().filter(|w| w.1 == r).count() > 1 {
+                    return Err(format!("only one channel can be {r:?}"));
+                }
+            }
+            if !want.iter().any(|w| matches!(w.1, R::Pan | R::Tilt)) {
+                return Err("Nothing turned the arm or tipped the head: watch it again".into());
+            }
+            let ids = ids_of(e, b);
+            let mut kinds: Vec<usize> = e.show.patch.iter().filter(|f| ids.contains(&f.id) && e.show.def_of(f).body().moves()).map(|f| f.def).collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            let Some(&first) = kinds.first() else { return Err("Pick a moving head first".into()) };
+            // only the channels that aim it now, on one kind of light
+            if kinds.len() > 1 {
+                return Err("Pick heads of one kind".into());
+            }
+            let d = &e.show.library[first];
+            if want.iter().any(|(ch, _)| d.channels.get(*ch).is_none_or(|c| !AXES.contains(&c.role))) {
+                return Err("those aren't the channels that aim it".into());
+            }
+            let same = want.iter().all(|(ch, r)| d.channels[*ch].role == *r);
+            let src = d.source.clone();
+            let mut changed = Vec::new();
+            if !same {
+                for (i, d) in e.show.library.iter_mut().enumerate() {
+                    if i == first || (src.is_some() && d.source == src) {
+                        for (ch, r) in &want {
+                            if let Some(c) = d.channels.get_mut(*ch) {
+                                c.role = *r;
+                            }
+                        }
+                        if i == first {
+                            changed.push(serde_json::to_value(&*d).unwrap_or(Value::Null));
+                        }
+                    }
+                }
+            }
+            let message = if same { "Its channels were right" } else { "Channels changed: it moves the right way now" };
+            Ok(json!({"ok": true, "message": message, "changed": !same, "keep_ranges": changed}))
+        })(),
         ["room", "nudge"] => {
             // turn the picked heads a little by their own pan / tilt (to point one at the front wall by eye)
             let (dp, dt) = (num("pan").unwrap_or(0.0).clamp(-180.0, 180.0), num("tilt").unwrap_or(0.0).clamp(-180.0, 180.0));
@@ -669,5 +758,39 @@ mod tests {
         assert_eq!(state(&e)["lights"][0]["kind"], json!(e.show.fixture(head).unwrap().def), "the wizard checks each kind once");
         assert!(post(&mut e, "room/range", json!({"pan": 20})).is_err());
         assert!(post(&mut e, "room/point", json!({"to": "up"})).is_err());
+    }
+
+    /// The wizard's pad points a head as the desktop's does (middle = straight out of its top, the dashed ring level),
+    /// and "Which part moves?" puts right a head whose chart had its channels the wrong way round.
+    #[test]
+    fn the_wizard_pad_and_the_channels_it_finds() {
+        let (mut e, head, _) = engine();
+        let post = |e: &mut Engine, p: &str, b: Value| apply(e, &p.split('/').collect::<Vec<_>>(), &b);
+        let lean = |e: &Engine| {
+            let f = e.show.fixture(head).unwrap();
+            let d = e.show.def_of(f);
+            let a = beam::Range::of(d).angles(view3d::pos_of16(view3d::aim16(e, head, d)));
+            beam::direction(a)[2].clamp(-1.0, 1.0).acos().to_degrees()
+        };
+        let edge = state(&e)["lights"][0]["edge"].as_f64().unwrap() as f32;
+        post(&mut e, "room/disc", json!({"ids": [head], "x": 0.0, "y": 0.0})).unwrap().unwrap();
+        assert!(lean(&e) < 1.0, "the middle: straight out of its top");
+        post(&mut e, "room/disc", json!({"ids": [head], "x": 90.0 / edge, "y": 0.0})).unwrap().unwrap();
+        assert!((lean(&e) - 90.0).abs() < 1.0, "the dashed ring: level ({})", lean(&e));
+        let p = state(&e)["lights"][0]["disc"].clone();
+        assert!((p[0].as_f64().unwrap() - 90.0 / edge as f64).abs() < 0.02, "the pad shows where it is sent: {p}");
+        // the real head is Pan, Tilt, Pan fine, Tilt fine
+        let roles = json!([[0, "Pan"], [1, "Tilt"], [2, "PanFine"], [3, "TiltFine"]]);
+        let r = post(&mut e, "room/axes", json!({"ids": [head], "roles": roles})).unwrap().unwrap();
+        assert_eq!(r["changed"], true);
+        assert_eq!(r["keep_ranges"].as_array().unwrap().len(), 1, "kept with the user's own fixtures");
+        let d = e.show.def_of(e.show.fixture(head).unwrap());
+        assert_eq!((d.find(R::Pan), d.find(R::Tilt), d.find(R::PanFine), d.find(R::TiltFine)), (Some(0), Some(1), Some(2), Some(3)));
+        assert_eq!(state(&e)["lights"][0]["axes"][1][1], "Tilt");
+        let r = post(&mut e, "room/axes", json!({"ids": [head], "roles": roles})).unwrap().unwrap();
+        assert_eq!(r["changed"], false, "the same again changes nothing");
+        assert!(post(&mut e, "room/axes", json!({"ids": [head], "roles": [[0, "Pan"], [1, "Pan"]]})).unwrap().is_err(), "two arms");
+        assert!(post(&mut e, "room/axes", json!({"ids": [head], "roles": [[0, "Generic"], [1, "Generic"]]})).unwrap().is_err(), "nothing moved");
+        assert!(post(&mut e, "room/axes", json!({"ids": [head], "roles": [[4, "Pan"]]})).unwrap().is_err(), "the dimmer doesn't aim it");
     }
 }
