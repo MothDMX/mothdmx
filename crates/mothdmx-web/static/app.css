@@ -523,3 +523,10 @@ details.chans[open] { display: grid; gap: 10px; }
 .wheel-rows { display: grid; gap: 6px; max-height: 55vh; overflow-y: auto; }
 .wheel-row input[type=text] { flex: 1; min-width: 100px; }
 .wheel-row input[type=color] { width: 44px; height: 38px; padding: 2px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); }
+
+/* the Room screen's line-up wizard: big answers for a phone held by the lights */
+.wiz { display: grid; gap: 12px; max-width: 560px; }
+.wiz p { margin: 0; font-size: 16px; line-height: 1.4; }
+.wiz .btn { width: 100%; }
+.wiz-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px; }
+.wiz-list { display: grid; gap: 4px; font-size: 14px; }

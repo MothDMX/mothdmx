@@ -44,7 +44,7 @@ pub fn state(e: &Engine) -> Value {
                 "id": l.id, "label": l.label, "pos": p3(l.pos), "head": p3(l.head), "lands": lands,
                 "colour": format!("#{:02x}{:02x}{:02x}", l.colour[0], l.colour[1], l.colour[2]), "bright": r2(l.bright),
                 "moves": l.moving, "hanging": l.mount.hanging, "front": l.mount.front.is_some(), "placed": f.is_some_and(|f| f.mount.pos.is_some()),
-                "mirror": l.mount.mirror, "range": [l.range.pan, l.range.tilt],
+                "mirror": l.mount.mirror, "range": [l.range.pan, l.range.tilt], "kind": l.def,
                 "usual": l.moving && e.show.library.get(l.def).is_some_and(|d| d.pan_range.is_none() && d.tilt_range.is_none()),
                 "walls": wall_keys(against), "selected": e.selected.contains(&l.id),
             })
@@ -666,6 +666,7 @@ mod tests {
         assert_eq!(e.show.def_of(e.show.fixture(head).unwrap()).pan_range, Some(450));
         assert!((angles(&e).0 - 180.0).abs() < 0.1, "the check went again with the new range");
         assert_eq!(state(&e)["lights"][0]["range"][0], 450.0);
+        assert_eq!(state(&e)["lights"][0]["kind"], json!(e.show.fixture(head).unwrap().def), "the wizard checks each kind once");
         assert!(post(&mut e, "room/range", json!({"pan": 20})).is_err());
         assert!(post(&mut e, "room/point", json!({"to": "up"})).is_err());
     }
