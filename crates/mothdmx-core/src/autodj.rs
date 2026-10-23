@@ -212,6 +212,59 @@ impl MachineUse {
     }
 }
 
+/// How fast the moving heads' motors turn. The Auto DJ never asks a head to move faster than this (it eases into and
+/// out of every move as a motor does) and gives each movement more time when the heads are slow, so they get where
+/// they are sent before the next move starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum HeadSpeed {
+    /// Cheap or older heads that take a couple of seconds to swing across.
+    Slow,
+    /// Most small LED heads.
+    #[default]
+    Medium,
+    /// Fast heads (and the old Auto DJ's speed).
+    Fast,
+}
+
+impl HeadSpeed {
+    pub const ALL: [HeadSpeed; 3] = [HeadSpeed::Slow, HeadSpeed::Medium, HeadSpeed::Fast];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            HeadSpeed::Slow => "Slow",
+            HeadSpeed::Medium => "Medium",
+            HeadSpeed::Fast => "Fast",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            HeadSpeed::Slow => "Cheap or older heads: they take a couple of seconds to swing from one side to the other. Moves are slower and smaller jumps",
+            HeadSpeed::Medium => "Most small LED moving heads",
+            HeadSpeed::Fast => "Fast heads that swing across in well under a second",
+        }
+    }
+
+    /// The fastest the Auto DJ turns a head's pan and tilt (degrees a second) and how quickly it speeds up and slows
+    /// down (degrees a second²): a little under what such a head can do, so the real head keeps up.
+    pub fn limits(self) -> (f32, f32, f32) {
+        match self {
+            HeadSpeed::Slow => (110.0, 85.0, 300.0),
+            HeadSpeed::Medium => (170.0, 130.0, 450.0),
+            HeadSpeed::Fast => (360.0, 280.0, 2400.0),
+        }
+    }
+
+    /// How much longer a round of a movement takes than on fast heads (`looks::round_secs`).
+    pub fn rounds(self) -> f64 {
+        match self {
+            HeadSpeed::Slow => 1.8,
+            HeadSpeed::Medium => 1.35,
+            HeadSpeed::Fast => 1.0,
+        }
+    }
+}
+
 /// Where the colours come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Colours {
@@ -277,6 +330,8 @@ pub struct AutoDjSettings {
     pub always_moving: bool,
     /// How much it uses the fog, haze, foam, snow and bubble machines.
     pub machines: MachineUse,
+    /// How fast the moving heads turn: moves never ask more of them.
+    pub head_speed: HeadSpeed,
     /// What kind of music plays (Automatic: it works it out): the show always plays to that music's tempo and feel,
     /// and carries on at its tempo when it loses the beat (`musictype`).
     pub music: MusicType,
@@ -312,6 +367,7 @@ impl Default for AutoDjSettings {
             live_ai: true,
             always_moving: true,
             machines: MachineUse::Moments,
+            head_speed: HeadSpeed::Medium,
             music: MusicType::Auto,
             music_bpm: None,
             theme: None,
@@ -565,10 +621,6 @@ const WARM: [f32; 3] = [255.0, 150.0, 70.0];
 const WHITE: [f32; 3] = [255.0, 255.0, 255.0];
 /// The strobe's flashes a second.
 const STROBE_HZ: f64 = 10.0;
-/// How fast the Auto DJ lets a head turn, degrees a second (the heads' motors limit them anyway; this keeps a new
-/// look from snapping across the room).
-const PAN_SLEW: f32 = 360.0;
-const TILT_SLEW: f32 = 280.0;
 
 // ----------------------------------------------------------------- the Auto DJ
 
@@ -733,8 +785,11 @@ pub struct AutoDj {
     section_idx: Option<usize>,
     section_due: bool,
     rng: u64,
-    /// Where each head is aimed (pan/tilt degrees), to keep its moves continuous.
-    heads: HashMap<u32, (f32, f32)>,
+    /// Where each head is aimed (pan/tilt degrees) and how fast it is turning: it moves as a motor can
+    /// (`HeadSpeed::limits`), so moves stay continuous and the real head keeps up.
+    heads: HashMap<u32, crate::motion::Head>,
+    /// How fast the heads turn (the settings' `head_speed`, for `write`).
+    motors: HeadSpeed,
     dt: f64,
     places: Vec<Vec3>,
     places_at: f64,
@@ -867,6 +922,7 @@ impl Default for AutoDj {
             section_due: false,
             rng: 0x2545_F491_4F6C_DD1D,
             heads: HashMap::new(),
+            motors: HeadSpeed::default(),
             dt: 0.025,
             places: Vec::new(),
             places_at: f64::NEG_INFINITY,
@@ -1626,6 +1682,7 @@ impl AutoDj {
             energy: if matches!(cat, Cat::Peak | Cat::Drop) { energy.max(0.8) } else { energy },
             wild: set.wild as f32 / 255.0,
             slow,
+            motors: set.head_speed,
             bpm,
             recent: &[],
             last_texture: None,
@@ -2504,6 +2561,7 @@ impl AutoDj {
                 energy: if drop || (driving && cat == Cat::Drop) { self.energy.max(0.9) } else { self.energy },
                 wild: set.wild as f32 / 255.0,
                 slow,
+                motors: set.head_speed,
                 bpm: self.bpm,
                 recent: &recent,
                 // after a drop: led by something else than after the last one
@@ -2624,7 +2682,7 @@ impl AutoDj {
         let mut r = l.recipe.clone();
         let cat = part_cat(&part.part, part.energy).unwrap_or(l.cat);
         let slow = plan.movement < 0.25 || self.style(set) == Style::Chilled;
-        r.move_beats = looks::fit_beats(r.move_beats, self.bpm, looks::round_secs(cat, set.wild as f32 / 255.0, slow), r.movement);
+        r.move_beats = looks::fit_beats(r.move_beats, self.bpm, looks::round_secs(cat, set.wild as f32 / 255.0, slow, set.head_speed), r.movement);
         r.steps = looks::fit_steps(r.steps, self.bpm);
         Some(r)
     }
@@ -2641,7 +2699,7 @@ impl AutoDj {
         let l = plan.looks.iter().find(|l| !name.is_empty() && l.recipe.name.to_lowercase() == name)?;
         let mut r = l.recipe.clone();
         let slow = plan.movement < 0.25 || self.style(set) == Style::Chilled;
-        r.move_beats = looks::fit_beats(r.move_beats, self.bpm, looks::round_secs(Cat::Drop, set.wild as f32 / 255.0, slow), r.movement);
+        r.move_beats = looks::fit_beats(r.move_beats, self.bpm, looks::round_secs(Cat::Drop, set.wild as f32 / 255.0, slow, set.head_speed), r.movement);
         r.steps = looks::fit_steps(r.steps, self.bpm);
         Some(r)
     }
@@ -3341,6 +3399,7 @@ impl AutoDj {
             return;
         }
         let set = show.autodj.clone();
+        self.motors = set.head_speed;
         let lamps = self.lamps(show, &set, clock);
         let st = &show.stage;
         let fade = self.prev.as_ref().map(|(l, t0, secs)| (l.clone(), smooth((clock - t0) / secs.max(1e-3)) as f32));
@@ -3448,15 +3507,21 @@ impl AutoDj {
             let local = beam::from_room(&mount, [r[0] / len, r[1] / len, r[2] / len]);
             let range = Range::of(d);
             let was = self.heads.get(&f.id).copied();
-            let want = beam::aim(local, range, was.unwrap_or((0.0, 0.0)));
+            let want = beam::aim(local, range, was.map(|h| h.angles()).unwrap_or((0.0, 0.0)));
             let a = match was {
-                Some(w) => {
-                    let (mp, mt) = (PAN_SLEW * self.dt as f32, TILT_SLEW * self.dt as f32);
-                    (w.0 + (want.0 - w.0).clamp(-mp, mp), w.1 + (want.1 - w.1).clamp(-mt, mt))
+                Some(mut h) => {
+                    let (pan, tilt, accel) = self.motors.limits();
+                    let dt = self.dt as f32;
+                    h.pan.step_with(want.0, dt, pan, accel);
+                    h.tilt.step_with(want.1, dt, tilt, accel);
+                    self.heads.insert(f.id, h);
+                    h.angles()
                 }
-                None => want,
+                None => {
+                    self.heads.insert(f.id, crate::motion::Head::at(want));
+                    want
+                }
             };
-            self.heads.insert(f.id, a);
             let pos = range.positions(a);
             for (p, coarse, fine) in [(pos.0, R::Pan, R::PanFine), (pos.1, R::Tilt, R::TiltFine)] {
                 let Some(ch) = d.find(coarse) else { continue };
@@ -4291,6 +4356,39 @@ mod tests {
         }
     }
 
+    /// The heads are never asked to turn faster than the head speed set (so the real ones keep up with every move), and
+    /// slower heads get slower moves rather than the same moves cut short.
+    #[test]
+    fn heads_never_turn_faster_than_they_can() {
+        let mut turned = Vec::new();
+        for speed in HeadSpeed::ALL {
+            let (mut e, heads, _, _) = rig();
+            e.show.autodj.head_speed = speed;
+            e.show.autodj.wild = 230;
+            e.start_autodj();
+            let mut frames = play(&mut e, music(128.0, 0.6), 40.0);
+            frames.extend(play(&mut e, music(128.0, 0.95), 40.0));
+            let (pan, tilt, _) = speed.limits();
+            let mut total = 0.0;
+            for &id in &heads {
+                let f = e.show.fixture(id).unwrap();
+                let range = Range::of(e.show.def_of(f));
+                let angles = |out: &[u8]| {
+                    let v = |c: usize| out[f.slot(c)] as f32;
+                    range.angles(((v(0) * 256.0 + v(1)) / 65535.0, (v(2) * 256.0 + v(3)) / 65535.0))
+                };
+                for w in frames.windows(2) {
+                    let (a, b) = (angles(&w[0]), angles(&w[1]));
+                    let (dp, dt) = ((b.0 - a.0).abs() / 0.025, (b.1 - a.1).abs() / 0.025);
+                    assert!(dp <= pan * 1.02 + 1.0 && dt <= tilt * 1.02 + 1.0, "{speed:?}: head {id} turned {dp:.0}°/s pan, {dt:.0}°/s tilt");
+                    total += dp + dt;
+                }
+            }
+            turned.push(total);
+        }
+        assert!(turned[0] < turned[1] && turned[1] < turned[2], "slower heads move less: {turned:?}");
+    }
+
     /// Four minutes of music getting bigger and smaller, with drops: a show that keeps changing, like a lighting
     /// jockey's: many different looks, colour schemes and colours, never the same look twice running, each drop led
     /// by something new, and now and then a moment.
@@ -4714,13 +4812,13 @@ mod tests {
         for bpm in [87.0f32, 128.0, 174.0] {
             for cat in [Cat::Peak, Cat::Drop, Cat::Groove, Cat::Calm] {
                 for _ in 0..20 {
-                    let b = looks::Brief { cat, energy: 0.8, wild: 0.6, slow: false, bpm, recent: &[], last_texture: None, last_scheme: None, ai: &[], taste: &looks::Taste::default(), rig: looks::Shape::of(4, 2), room: &[], live: &[], theme: None };
+                    let b = looks::Brief { cat, energy: 0.8, wild: 0.6, slow: false, motors: HeadSpeed::Fast, bpm, recent: &[], last_texture: None, last_scheme: None, ai: &[], taste: &looks::Taste::default(), rig: looks::Shape::of(4, 2), room: &[], live: &[], theme: None };
                     let r = looks::design(&b, &mut rng);
                     if matches!(r.movement, looks::Movement::Still | looks::Movement::Step | looks::Movement::Hits) {
                         continue;
                     }
                     let secs = r.move_beats * 60.0 / bpm as f64;
-                    let (lo, hi) = looks::round_secs(cat, 0.6, false);
+                    let (lo, hi) = looks::round_secs(cat, 0.6, false, HeadSpeed::Fast);
                     assert!(secs >= lo * 0.99 - 1e-9 || r.move_beats >= 64.0, "{} at {bpm}: {secs:.1} s a round", r.name);
                     assert!(secs <= hi * 1.01 || r.move_beats <= 0.5, "{} at {bpm} ({cat:?}): {secs:.1} s a round", r.name);
                     assert!(r.steps * bpm as f64 / 60.0 <= 6.6, "{} flickers", r.name);

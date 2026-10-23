@@ -10,7 +10,7 @@ use super::modern as m;
 use super::theme::*;
 use super::App;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, Response, Sense, Stroke, StrokeKind, TextureHandle, Ui};
-use mothdmx_core::autodj::{self as dj, Colours, LookKind, MachineUse, Mode, MusicType, Role, StrobeUse, Style, WhenQuiet, WhenTalk};
+use mothdmx_core::autodj::{self as dj, Colours, HeadSpeed, LookKind, MachineUse, Mode, MusicType, Role, StrobeUse, Style, WhenQuiet, WhenTalk};
 use mothdmx_core::engine::Engine;
 use mothdmx_core::music::Heard;
 use mothdmx_core::sequence::Sequence;
@@ -1948,6 +1948,15 @@ fn style_card(ui: &mut Ui, e: &mut Engine, assets: &mut super::assets::Assets) {
         if machines != MachineUse::Never {
             m::hint(ui, "Fog machines burst for a few seconds and then rest, so the room never fills up. Flame, spark and confetti machines are never set off by the Auto DJ.");
         }
+        m::sub_heading(ui, "How fast your moving heads turn");
+        ui.horizontal_wrapped(|ui| {
+            for s in HeadSpeed::ALL {
+                if m::pill(ui, s.name(), e.show.autodj.head_speed == s).on_hover_text(s.tip()).clicked() {
+                    e.show.autodj.head_speed = s;
+                }
+            }
+        });
+        m::hint(ui, "Heads lagging behind the 3D stage, or never finishing a move before the next one starts? Pick a slower one: the moves get slower and smoother.");
         ui.add_space(4.0);
         let ready = e.show.autodj.ready_for_drop;
         if m::switch(ui, ready, "Get ready for the drop: in the last two bars before it everything goes dark but one beam, so the drop hits harder", true).clicked() {

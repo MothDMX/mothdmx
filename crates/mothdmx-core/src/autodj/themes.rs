@@ -939,7 +939,7 @@ mod tests {
             for k in 0..1500 {
                 let cat = [Cat::Calm, Cat::Groove, Cat::Peak, Cat::Drop, Cat::Breakdown, Cat::Build][k % 6];
                 let last: Vec<String> = recent.iter().rev().take(5).rev().cloned().collect();
-                let brief = Brief { cat, energy: 0.6, wild: 0.6, slow: false, bpm: 124.0, recent: &last, last_texture: None, last_scheme: None, ai: &[], taste: &Taste::default(), rig, room: &[], live: &[], theme: Some(&t) };
+                let brief = Brief { cat, energy: 0.6, wild: 0.6, slow: false, motors: crate::autodj::HeadSpeed::Fast, bpm: 124.0, recent: &last, last_texture: None, last_scheme: None, ai: &[], taste: &Taste::default(), rig, room: &[], live: &[], theme: Some(&t) };
                 let look = design(&brief, &mut r);
                 seen.insert(look.name.clone());
                 recent.push(look.name);

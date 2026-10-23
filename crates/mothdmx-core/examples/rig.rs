@@ -1,7 +1,9 @@
 //! Play a location's lights through the Auto DJ to steady made-up music and print, second by second, the look and
 //! how far each light's pan / tilt went and how bright it was (to check every head takes part).
 //!
-//! usage: cargo run --release --example rig -- LOCATION.json [SECONDS] [BPM]
+//! Also how far behind a real head (a typical small LED head's motors, `motion`) falls from where the DMX sends it.
+//!
+//! usage: cargo run --release --example rig -- LOCATION.json [SECONDS] [BPM] [--heads slow|medium|fast]
 use mothdmx_core::engine::Engine;
 use mothdmx_core::fixture::ChannelRole as R;
 use mothdmx_core::music::{Heard, Hearing};
@@ -17,6 +19,11 @@ fn main() {
     let bpm: f32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(124.0);
     let show = Show::load(std::path::Path::new(path)).expect("load the location");
     let mut e = Engine::new(show);
+    if let Some(k) = args.iter().position(|a| a == "--heads").and_then(|i| args.get(i + 1)) {
+        let k = k[..1].to_uppercase() + &k[1..];
+        e.show.autodj.head_speed = serde_json::from_value(serde_json::json!(k)).expect("--heads slow, medium or fast");
+    }
+    println!("heads: {}", e.show.autodj.head_speed.name());
     e.start_autodj();
     let h = Hearing { heard: Heard::Music, db: -12.0, level: 0.8, bpm, clarity: 0.8, energy: 0.75, ..Hearing::default() };
     let lights: Vec<(u32, String)> = e.show.patch.iter().map(|f| (f.id, f.label.clone())).collect();
@@ -38,6 +45,10 @@ fn main() {
     // frames off the floor / ceiling (on a wall), per look and per head
     let mut on_walls: std::collections::BTreeMap<(u32, String), usize> = Default::default();
     let mut turned = vec![0.0f32; lights.len()];
+    // a real head following the DMX: how far behind it is each frame (degrees), and the fastest the DMX asked for
+    let mut real: Vec<Option<mothdmx_core::motion::Head>> = vec![None; lights.len()];
+    let mut behind: Vec<Vec<f32>> = vec![Vec::new(); lights.len()];
+    let mut fastest = vec![0.0f32; lights.len()];
     let mut last: Vec<Option<(f32, f32)>> = vec![None; lights.len()];
     for s in 0..secs {
         // per light: pan min/max, tilt min/max, brightest
@@ -66,7 +77,12 @@ fn main() {
                     let a = mothdmx_core::beam::Range::of(d).angles((p as f32 / 255.0, t as f32 / 255.0));
                     if let Some(b) = last[k] {
                         turned[k] += (a.0 - b.0).abs() + (a.1 - b.1).abs();
+                        fastest[k] = fastest[k].max((a.0 - b.0).abs().max((a.1 - b.1).abs()) / dt as f32);
                     }
+                    let head = real[k].get_or_insert(mothdmx_core::motion::Head::at(a));
+                    head.step(a, dt as f32, 1.0);
+                    let r = head.angles();
+                    behind[k].push((r.0 - a.0).abs().max((r.1 - a.1).abs()));
                     last[k] = Some(a);
                     let dir = mothdmx_core::beam::to_room(&f.mount, mothdmx_core::beam::direction(a));
                     if let Some(q) = st.exit(heads[k], dir) {
@@ -109,6 +125,20 @@ fn main() {
         if *t > 0.0 {
             println!("light {id} {label}: turned {:.0}° a second on average", t / secs as f32);
         }
+    }
+    for (k, (id, label)) in lights.iter().enumerate() {
+        let b = &mut behind[k];
+        if b.is_empty() {
+            continue;
+        }
+        b.sort_by(|x, y| x.total_cmp(y));
+        let mean = b.iter().sum::<f32>() / b.len() as f32;
+        let far = b.iter().filter(|x| **x > 20.0).count() as f32 / b.len() as f32 * 100.0;
+        println!(
+            "light {id} {label}: a real head is {mean:.1}° behind on average, {:.0}° at worst 5 %, over 20° behind {far:.0} % of the time; fastest asked {:.0}°/s",
+            b[b.len() * 95 / 100],
+            fastest[k]
+        );
     }
     let all = ((st.width / 0.5).ceil() * (st.depth / 0.5).ceil()) as usize;
     for (k, (id, label)) in lights.iter().enumerate() {

@@ -371,6 +371,21 @@ impl Rig {
                 if unplaced.len() == 1 { "is" } else { "are" },
             ));
         }
+        // without its front the Auto DJ takes the middle of the pan for the front of the room: the real head can face
+        // a side wall while the 3D stage shows it facing the front
+        let no_front: Vec<&str> = self.lights.iter().filter(|l| l.moves() && l.placed && l.mount.front.is_none()).map(|l| l.label.as_str()).collect();
+        if !no_front.is_empty() {
+            let one = no_front.len() == 1;
+            v.push(format!(
+                "{} {} never been told which way the front of the room is, so {} may face another way than the 3D stage shows. \
+                 Pick {}, open the Fixture control panel → Move, drag the dot until the real light points at the front wall, \
+                 press \"This is the front\", then \"Point right\" to check it turns to your right.",
+                list(&no_front),
+                if one { "has" } else { "have" },
+                if one { "it" } else { "they" },
+                if one { "it" } else { "each one" },
+            ));
+        }
         for l in self.lights.iter().filter(|l| l.moves()) {
             let own = if l.role == Role::Table { l.reach.ceiling } else { l.reach.floor };
             if own < 0.35 {

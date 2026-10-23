@@ -24,6 +24,11 @@ impl Axis {
     /// Turn towards `target` for `dt` seconds at no more than `max` °/s, speeding up and slowing down at `ACCEL`, and
     /// stop on it.
     pub fn step(&mut self, target: f32, dt: f32, max: f32) {
+        self.step_with(target, dt, max, ACCEL);
+    }
+
+    /// `step` speeding up and slowing down at `accel` °/s².
+    pub fn step_with(&mut self, target: f32, dt: f32, max: f32, accel: f32) {
         let mut left = dt.max(0.0);
         // small steps, so a long frame doesn't overshoot
         while left > 0.0 {
@@ -35,8 +40,8 @@ impl Axis {
                 return;
             }
             // the fastest it can go and still stop on the target: v² = 2·a·distance
-            let want = gap.signum() * (2.0 * ACCEL * gap.abs()).sqrt().min(max);
-            self.vel += (want - self.vel).clamp(-ACCEL * h, ACCEL * h);
+            let want = gap.signum() * (2.0 * accel * gap.abs()).sqrt().min(max);
+            self.vel += (want - self.vel).clamp(-accel * h, accel * h);
             self.pos += self.vel * h;
         }
     }

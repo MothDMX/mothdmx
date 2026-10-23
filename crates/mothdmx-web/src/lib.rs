@@ -1351,7 +1351,7 @@ mod tests {
     #[test]
     fn the_auto_dj_over_the_api() {
         let c = ctx();
-        apply(&c, "autodj", &json!({"style": "Club", "wild": 220, "strobe": "Never", "after_drop": 16})).unwrap();
+        apply(&c, "autodj", &json!({"style": "Club", "wild": 220, "strobe": "Never", "after_drop": 16, "head_speed": "Slow"})).unwrap();
         apply(&c, "autodj", &json!({"music": "DrumAndBass", "music_bpm": 172})).unwrap();
         assert!(apply(&c, "autodj", &json!({"music": "Polka"})).is_err());
         assert!(build_state(&c)["autodj"]["musics"].as_array().is_some_and(|m| m.iter().any(|x| x["id"] == "DrumAndBass" && x["from"] == 160.0)));
@@ -1367,6 +1367,7 @@ mod tests {
             let mut e = c.engine.lock().unwrap();
             assert_eq!(e.show.autodj.style, mothdmx_core::autodj::Style::Club);
             assert_eq!(e.show.autodj.after_drop, 16);
+            assert_eq!(e.show.autodj.head_speed, mothdmx_core::autodj::HeadSpeed::Slow);
             assert_eq!((e.show.autodj.music, e.show.autodj.exact_bpm()), (mothdmx_core::autodj::MusicType::DrumAndBass, Some(172.0)));
             assert_eq!(e.show.autodj.roles.get(&2), Some(&mothdmx_core::autodj::Role::Out));
             assert_eq!(e.autodj.typed.as_ref().map(|s| s.artist.as_str()), Some("The Killers"));

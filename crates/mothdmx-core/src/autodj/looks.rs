@@ -14,6 +14,7 @@
 //! hues, moments), which makes every choice of `design` more or less likely from then on.
 
 pub use super::rig::Shape;
+use super::HeadSpeed;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -1207,8 +1208,9 @@ pub const TEMPLATES: &[Template] = &[
 ];
 
 /// How long one round of a movement should take in a part of the song (seconds, from - to): slow and wide in calm
-/// parts, a couple of seconds at the peaks. `wild` (0-1) speeds it up, `slow` (Chilled, talking, a slow song) calms it.
-pub fn round_secs(cat: Cat, wild: f32, slow: bool) -> (f64, f64) {
+/// parts, a couple of seconds at the peaks. `wild` (0-1) speeds it up, `slow` (Chilled, talking, a slow song) calms it,
+/// slower heads (`motors`) get more time.
+pub fn round_secs(cat: Cat, wild: f32, slow: bool, motors: HeadSpeed) -> (f64, f64) {
     let (lo, hi) = match cat {
         Cat::Calm | Cat::Breakdown => (5.0, 11.0),
         Cat::Groove => (2.6, 5.5),
@@ -1216,7 +1218,7 @@ pub fn round_secs(cat: Cat, wild: f32, slow: bool) -> (f64, f64) {
         Cat::Peak => (1.6, 3.6),
         Cat::Drop => (1.3, 3.0),
     };
-    let k = (1.2 - 0.4 * wild.clamp(0.0, 1.0) as f64) * if slow { 1.7 } else { 1.0 };
+    let k = (1.2 - 0.4 * wild.clamp(0.0, 1.0) as f64) * if slow { 1.7 } else { 1.0 } * motors.rounds();
     (lo * k, hi * k)
 }
 
@@ -1256,6 +1258,8 @@ pub struct Brief<'a> {
     pub wild: f32,
     /// Slow the movements down (a calm song, the Chilled style, talking).
     pub slow: bool,
+    /// How fast the heads turn: movements get the time they need.
+    pub motors: HeadSpeed,
     /// The tempo now (movements are fitted to it: `round_secs`).
     pub bpm: f32,
     /// Names of the last looks.
@@ -1434,7 +1438,7 @@ pub fn design(b: &Brief, rng: &mut dyn FnMut() -> u64) -> Recipe {
         let idx: Vec<usize> = (0..live.len()).collect();
         let k = pick_w(&idx, |i| b.taste.weight_of(&recipe_keys(live[i], &[])), rng(), 0);
         let mut r = live[k].clone();
-        r.move_beats = fit_beats(r.move_beats, b.bpm, round_secs(b.cat, b.wild, b.slow), r.movement);
+        r.move_beats = fit_beats(r.move_beats, b.bpm, round_secs(b.cat, b.wild, b.slow, b.motors), r.movement);
         r.steps = fit_steps(r.steps, b.bpm);
         r.size = r.size.max(0.55);
         if !r.punch {
@@ -1450,7 +1454,7 @@ pub fn design(b: &Brief, rng: &mut dyn FnMut() -> u64) -> Recipe {
             let idx: Vec<usize> = (0..own.len()).collect();
             let k = pick_w(&idx, |i| b.taste.weight_of(&recipe_keys(own[i], &[])), rng(), 0);
             let mut r = own[k].clone();
-            r.move_beats = fit_beats(r.move_beats, b.bpm, round_secs(b.cat, b.wild, b.slow), r.movement);
+            r.move_beats = fit_beats(r.move_beats, b.bpm, round_secs(b.cat, b.wild, b.slow, b.motors), r.movement);
             r.steps = fit_steps(r.steps, b.bpm);
             r.size = r.size.max(0.5);
             if !r.punch {
@@ -1468,7 +1472,7 @@ pub fn design(b: &Brief, rng: &mut dyn FnMut() -> u64) -> Recipe {
         let mut r = ai[k].clone();
         let cat = b.ai.iter().find(|(_, x)| x.name == r.name).map(|(c, _)| *c).unwrap_or(b.cat);
         // the AI's speed words give where it starts; the song's tempo and part decide how fast that really is
-        let secs = round_secs(if cat == b.cat { cat } else { b.cat }, b.wild, b.slow);
+        let secs = round_secs(if cat == b.cat { cat } else { b.cat }, b.wild, b.slow, b.motors);
         r.move_beats = fit_beats(r.move_beats, b.bpm, secs, r.movement);
         r.steps = fit_steps(r.steps, b.bpm);
         r.size = r.size.max(0.55);
@@ -1484,7 +1488,7 @@ pub fn design(b: &Brief, rng: &mut dyn FnMut() -> u64) -> Recipe {
         let idx: Vec<usize> = (0..room.len()).collect();
         let k = pick_w(&idx, |i| b.taste.weight_of(&recipe_keys(room[i], &[])), rng(), 0);
         let mut r = room[k].clone();
-        r.move_beats = fit_beats(r.move_beats, b.bpm, round_secs(b.cat, b.wild, b.slow), r.movement);
+        r.move_beats = fit_beats(r.move_beats, b.bpm, round_secs(b.cat, b.wild, b.slow, b.motors), r.movement);
         r.steps = fit_steps(r.steps, b.bpm);
         r.size = r.size.max(0.5);
         if !r.punch {
@@ -1536,7 +1540,7 @@ pub fn from_template(t: &Template, b: &Brief, rng: &mut dyn FnMut() -> u64) -> R
     let scheme = pick_w(if schemes.is_empty() { t.schemes } else { &schemes }, |s| tw("scheme", key_name(&s)), rng(), Scheme::One);
     let movement = pick_w(t.movements, |x| tw("move", key_name(&x)), rng(), Movement::Still);
     let move_beats = pick_speed(&t.move_beats.iter().rev().copied().collect::<Vec<_>>(), b.energy, rng());
-    let move_beats = fit_beats(move_beats, b.bpm, round_secs(b.cat, b.wild, b.slow), movement);
+    let move_beats = fit_beats(move_beats, b.bpm, round_secs(b.cat, b.wild, b.slow, b.motors), movement);
     let size = t.size.0 + (t.size.1 - t.size.0) * (0.4 * b.wild + 0.6 * b.energy).clamp(0.0, 1.0);
     let steps = fit_steps(pick_speed(t.steps, b.energy, rng()), b.bpm);
     let punch = punchy(b, movement, rng());
@@ -1710,7 +1714,8 @@ fn lasers_and_machines(r: &mut Recipe, b: &Brief, rng: &mut dyn FnMut() -> u64) 
     }
 }
 
-/// Whether a smooth movement lands on the beat this time: often in big parts of the song, never in calm ones.
+/// Whether a smooth movement lands on the beat this time: often in big parts of the song, never in calm ones or on slow
+/// heads (they can't start and stop that quickly).
 fn punchy(b: &Brief, movement: Movement, r: u64) -> bool {
     let smooth = matches!(
         movement,
@@ -1738,7 +1743,7 @@ fn punchy(b: &Brief, movement: Movement, r: u64) -> bool {
         Cat::Build => 40,
         Cat::Peak | Cat::Drop => 50,
     } + (b.wild * 20.0) as u64;
-    smooth && !b.slow && r % 100 < chance
+    smooth && !b.slow && b.motors != HeadSpeed::Slow && r % 100 < chance
 }
 
 // ----------------------------------------------------------------- the maths of the parts
@@ -2671,7 +2676,7 @@ mod tests {
             let cat = [Cat::Groove, Cat::Peak, Cat::Calm][k % 3];
             // the Auto DJ remembers its last five looks
             let last5: Vec<String> = recent.iter().rev().take(5).rev().cloned().collect();
-            let b = Brief { cat, energy: 0.6, wild: 0.6, slow: false, bpm: 128.0, recent: &last5, last_texture: last_t, last_scheme: last_s, ai: &[], taste: &Taste::default(), rig: Shape::of(4, 2), room: &[], live: &[], theme: None };
+            let b = Brief { cat, energy: 0.6, wild: 0.6, slow: false, motors: HeadSpeed::Fast, bpm: 128.0, recent: &last5, last_texture: last_t, last_scheme: last_s, ai: &[], taste: &Taste::default(), rig: Shape::of(4, 2), room: &[], live: &[], theme: None };
             let r = design(&b, &mut rng);
             assert!(!recent.iter().rev().take(2).any(|n| *n == r.name), "{} again", r.name);
             assert_ne!(Some(r.scheme), last_s, "the same colour scheme twice in a row");
@@ -2695,7 +2700,7 @@ mod tests {
         let ai = vec![(Cat::Peak, Recipe { name: "Neon heart".into(), movement: Movement::Path, path: vec![[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]], ..Recipe::default() })];
         let mut used = 0;
         for _ in 0..40 {
-            let b = Brief { cat: Cat::Drop, energy: 0.9, wild: 0.5, slow: false, bpm: 128.0, recent: &[], last_texture: None, last_scheme: None, ai: &ai, taste: &Taste::default(), rig: Shape::of(4, 2), room: &[], live: &[], theme: None };
+            let b = Brief { cat: Cat::Drop, energy: 0.9, wild: 0.5, slow: false, motors: HeadSpeed::Fast, bpm: 128.0, recent: &[], last_texture: None, last_scheme: None, ai: &ai, taste: &Taste::default(), rig: Shape::of(4, 2), room: &[], live: &[], theme: None };
             if design(&b, &mut rng).name == "Neon heart" {
                 used += 1;
             }
@@ -2731,7 +2736,7 @@ mod tests {
             };
             (0..1200)
                 .filter(|_| {
-                    let b = Brief { cat, energy: 0.8, wild: 0.6, slow: false, bpm: 128.0, recent: &[], last_texture: None, last_scheme: None, ai: &[], taste, rig: Shape::of(4, 2), room: &[], live: &[], theme: None };
+                    let b = Brief { cat, energy: 0.8, wild: 0.6, slow: false, motors: HeadSpeed::Fast, bpm: 128.0, recent: &[], last_texture: None, last_scheme: None, ai: &[], taste, rig: Shape::of(4, 2), room: &[], live: &[], theme: None };
                     design(&b, &mut rng).name == name
                 })
                 .count()
@@ -2883,7 +2888,7 @@ mod tests {
             (0..1200)
                 .filter(|k| {
                     let cat = [Cat::Groove, Cat::Peak, Cat::Drop][k % 3];
-                    let b = Brief { cat, energy: 0.8, wild: 0.6, slow: false, bpm: 128.0, recent: &[], last_texture: None, last_scheme: None, ai: &[], taste: &Taste::default(), rig, room: &[], live: &[], theme: None };
+                    let b = Brief { cat, energy: 0.8, wild: 0.6, slow: false, motors: HeadSpeed::Fast, bpm: 128.0, recent: &[], last_texture: None, last_scheme: None, ai: &[], taste: &Taste::default(), rig, room: &[], live: &[], theme: None };
                     names.contains(&design(&b, &mut rng).name.as_str())
                 })
                 .count()
@@ -2932,7 +2937,7 @@ mod tests {
             for k in 0..1500 {
                 let cat = [Cat::Calm, Cat::Groove, Cat::Peak, Cat::Drop, Cat::Breakdown, Cat::Groove][k % 6];
                 let last5: Vec<String> = recent.iter().rev().take(5).rev().cloned().collect();
-                let b = Brief { cat, energy: 0.6, wild: 0.6, slow: false, bpm: 126.0, recent: &last5, last_texture: None, last_scheme: None, ai: &[], taste: &Taste::default(), rig, room: &[], live: &[], theme: None };
+                let b = Brief { cat, energy: 0.6, wild: 0.6, slow: false, motors: HeadSpeed::Fast, bpm: 126.0, recent: &last5, last_texture: None, last_scheme: None, ai: &[], taste: &Taste::default(), rig, room: &[], live: &[], theme: None };
                 let r = design(&b, rng);
                 if rig.lasers > 0 && r.name == "Laser storm" {
                     assert_ne!(r.lasers, LaserUse::Off);

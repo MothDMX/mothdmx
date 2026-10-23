@@ -630,6 +630,7 @@ const VIEWS = {
           ${slider('How wild', { val: 'autodj.settings.wild', post: 'autodj', field: 'wild', cls: 'warm' }, 'autodj.wildText')}
           <div class="lbl small muted">Strobe</div>${pills(a.strobes, 'strobe')}
           <div class="lbl small muted">Fog, haze, foam, snow and bubbles</div>${pills(a.machines, 'machines')}
+          <div class="lbl small muted" title="Heads lagging behind, or never finishing a move before the next one? Pick a slower one">How fast your moving heads turn</div>${pills(a.head_speeds, 'head_speed')}
           ${sw('Get ready for the drop (dark but one beam for the last two bars)', 'autodj', 'autodj.settings.ready_for_drop', 'ready_for_drop')}
           <div class="lbl small muted" title="While the music still sounds big after a drop, the lights stay big and fast for up to this long; if it calms down sooner, so do they">After the drop: stay big for up to</div>${pills(a.after_drops, 'after_drop')}
           ${sw('Always moving (the room never sits still; only silence makes it quiet)', 'autodj', 'autodj.settings.always_moving', 'always_moving')}

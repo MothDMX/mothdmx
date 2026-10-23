@@ -245,7 +245,7 @@ fn ai_activity(e: &Engine) -> Value {
 }
 
 fn autodj(e: &Engine, device: Option<String>, error: Option<String>) -> Value {
-    use mothdmx_core::autodj::{self as dj, Colours, MachineUse, Role, StrobeUse, Style, WhenQuiet, WhenTalk};
+    use mothdmx_core::autodj::{self as dj, Colours, HeadSpeed, MachineUse, Role, StrobeUse, Style, WhenQuiet, WhenTalk};
     let a = &e.autodj;
     let h = &e.hearing;
     let hexes = |v: &[[u8; 3]]| v.iter().map(|c| hex((c[0], c[1], c[2]))).collect::<Vec<_>>();
@@ -395,6 +395,7 @@ fn autodj(e: &Engine, device: Option<String>, error: Option<String>) -> Value {
         "moments": dj::MOMENTS.iter().map(|k| json!({"name": k.name(), "tip": k.tip()})).collect::<Vec<_>>(),
         "after_drops": dj::AFTER_DROP_BARS.iter().map(|b| json!({"id": b, "name": dj::after_drop_name(*b)})).collect::<Vec<_>>(),
         "machines": MachineUse::ALL.iter().map(|x| json!({"id": x, "name": x.name(), "tip": x.tip()})).collect::<Vec<_>>(),
+        "head_speeds": HeadSpeed::ALL.iter().map(|x| json!({"id": x, "name": x.name(), "tip": x.tip()})).collect::<Vec<_>>(),
         "styles": Style::ALL.iter().map(|x| json!({"id": x, "name": x.name(), "tip": x.tip()})).collect::<Vec<_>>(),
         "musics": dj::MusicType::ALL.iter().map(|x| {
             let f = x.feel();
