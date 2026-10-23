@@ -426,6 +426,7 @@ function wizardHtml() {
       <button class="btn big" data-ui="wiz-axis:Pan">The arm turns round</button>
       <button class="btn big" data-ui="wiz-axis:Tilt">The head tips ${down} and ${up}</button>
       <button class="btn" data-ui="wiz-axis:none">Nothing much</button>
+      <div class="small muted">Both move? Pick the one that moves the most (on many heads tipping the head tugs the arm a little). A tiny twitch is "Nothing much": that's a fine-tuning channel.</div>
       <div class="small muted">The arm is the U-shaped part holding the head; the head tips inside it. (Channel ${ax[0] + 1}: ${esc(ax[2])})</div>`,
     level: `<p><b>Level?</b> It should point straight across the room at a wall: not ${down} at the ${l.hanging ? 'floor' : 'ceiling'}, not ${up} at the ${l.hanging ? 'ceiling' : 'floor'}.</p>
       <button class="btn big" data-ui="wiz-level-ok">Yes, straight across</button>
