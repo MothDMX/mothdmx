@@ -5,7 +5,7 @@
 //!            [--artnet IP | --sacn [UNIVERSE] | --enttec PORT]
 //!            [--headless] [--no-remote] [--remote-port N]
 //!            [--web-port N] [--web-pin PIN] [--no-web]
-//!            [--check-update] [--update]
+//!            [--screens] [--sound-check] [--check-update] [--update]
 
 mod config;
 mod demo;
@@ -117,9 +117,17 @@ fn parse_args() -> anyhow::Result<Options> {
                 ui::screens::print_list();
                 std::process::exit(0);
             }
+            // listens to every source for a few seconds and says what each one hears (help with microphones)
+            "--sound-check" => {
+                use mothdmx_core::{sound, soundcheck};
+                println!("Listening to this computer's sound and every microphone for 4 seconds: play some music...");
+                let tested = sound::test_all(4.0);
+                print!("{}", soundcheck::report(&[], &tested, &sound::input_devices(), None, soundcheck::remote_session()));
+                std::process::exit(0);
+            }
             "-h" | "--help" => {
                 println!(
-                    "mothdmx [--show FILE] [--fixtures DIR] [--demo] [--artnet IP | --sacn [UNI] | --enttec PORT] [--headless] [--no-remote] [--remote-port N] [--web-port N] [--web-pin PIN] [--no-web] [--screens] [--check-update] [--update]"
+                    "mothdmx [--show FILE] [--fixtures DIR] [--demo] [--artnet IP | --sacn [UNI] | --enttec PORT] [--headless] [--no-remote] [--remote-port N] [--web-port N] [--web-pin PIN] [--no-web] [--screens] [--sound-check] [--check-update] [--update]"
                 );
                 std::process::exit(0);
             }

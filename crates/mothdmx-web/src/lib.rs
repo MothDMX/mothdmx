@@ -331,6 +331,31 @@ fn cors(r: &mut Response) {
     h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, OPTIONS"));
 }
 
+/// The sound check: how each source the Auto DJ listens to is doing, what that means and what to try; `test` also
+/// listens to every source for a few seconds first; `text` answers with the report in words.
+fn sound_check(ctx: &Ctx, test: bool, text: bool) -> Response {
+    use mothdmx_core::soundcheck::{self as sc, SourceCheck};
+    let remote = sc::remote_session();
+    let listening = ctx.sound.check();
+    let tested = if test { mothdmx_core::sound::test_all(3.0) } else { Vec::new() };
+    let devices = mothdmx_core::sound::input_devices();
+    let error = ctx.sound.last_error.lock().unwrap().clone();
+    if text {
+        let r = sc::report(&listening, &tested, &devices, error.as_deref(), remote);
+        return ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], r).into_response();
+    }
+    let with = |l: &[SourceCheck]| l.iter().map(|c| json!({"source": c, "verdict": sc::verdict(c, remote)})).collect::<Vec<_>>();
+    Json(json!({
+        "remote_desktop": remote,
+        "listening": with(&listening),
+        "tested": with(&tested),
+        "microphones": devices.iter().filter(|d| !d.is_empty()).collect::<Vec<_>>(),
+        "default_microphone": mothdmx_core::sound::default_input(),
+        "error": error,
+    }))
+    .into_response()
+}
+
 fn build_state(ctx: &Ctx) -> Value {
     let (name, st) = {
         let o = ctx.output.lock().unwrap();
@@ -380,6 +405,7 @@ async fn api_index() -> Json<Value> {
             "/api/locations": "the location open now and the saved ones",
             "/api/update": "this version, the newest on GitHub and what changed, what Update is doing (never the access token)",
             "/api/share": "?name=&note=&looks=1&autodj=1&songs=0&gobos=1 – this location as a .mothsetup file to share (nothing private goes in)",
+            "/api/sound": "?test=1&text=1 – the sound check: is sound arriving from what the Auto DJ listens to, how loud, what to try; test = listen to every source for 3 s first; text = as a report in words",
             "/api/autodj/wave": "?after=<clock> – the Auto DJ's timeline: the last minute of sound, beats, drops, each light's colour, its looks and songs",
             "/api/library/{i} | /api/roles": "a library fixture's channels / what a channel can do (for making a fixture)",
             "/api/room": "the room from above: its size, things in it, each light's place and where its beam lands",
@@ -515,6 +541,15 @@ async fn api_get(State(ctx): State<Ctx>, Path(rest): Path<String>, axum::extract
     }
     match seg.as_slice() {
         ["state"] => Json(build_state(&ctx)).into_response(),
+        ["sound"] => {
+            let test = query.contains_key("test");
+            let text = query.contains_key("text");
+            let ctx2 = ctx.clone();
+            match tokio::task::spawn_blocking(move || sound_check(&ctx2, test, text)).await {
+                Ok(r) => r,
+                Err(e) => err(e.to_string()),
+            }
+        }
         // the big screen page asks first, to know whether it needs the PIN
         ["bigscreen"] => Json(json!({"ok": true, "version": env!("CARGO_PKG_VERSION")})).into_response(),
         ["dmx", u] => {

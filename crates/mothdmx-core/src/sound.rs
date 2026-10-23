@@ -11,6 +11,7 @@
 //! into `Engine::music_beat` / `music_drop` as they come.
 
 use crate::music::{Analyzer, Event, Heard};
+use crate::soundcheck::{Meter, SourceCheck};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -69,11 +70,36 @@ pub fn input_devices() -> Vec<String> {
     }
 }
 
+/// Windows' default microphone (None: none, or not known here).
+pub fn default_input() -> Option<String> {
+    #[cfg(windows)]
+    {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        cpal::default_host().default_input_device().and_then(|d| d.name().ok())
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// What a capture of `what` is called before it opens.
+pub fn label(what: &Capture) -> String {
+    match what {
+        Capture::Loopback => "This computer's sound".into(),
+        Capture::Input(d) if d.is_empty() => "The default microphone".into(),
+        Capture::Input(d) => format!("Microphone ({d})"),
+        Capture::File(p) => format!("Test recording ({})", p.display()),
+    }
+}
+
 /// A running capture; dropping it stops the thread.
 pub struct SoundInput {
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
     pub name: String,
+    /// How it is doing (the sound check).
+    pub meter: Meter,
 }
 
 impl Drop for SoundInput {
@@ -87,25 +113,38 @@ impl Drop for SoundInput {
 
 /// Start capturing `what`. `on_samples(mono, rate)` is called from the capture thread every ~10 ms. While nothing
 /// plays, a loopback capture gets no audio at all from Windows; it gets the same time of silence instead, so a
-/// listener hears the music stop.
+/// listener hears the music stop. A microphone that stops sending sound (unplugged, a Remote Desktop session connected
+/// again) is opened again by itself.
 pub fn start_capture(what: Capture, mut on_samples: impl FnMut(&[f32], u32) + Send + 'static) -> Result<SoundInput, String> {
     let stop = Arc::new(AtomicBool::new(false));
     let s2 = stop.clone();
+    let device = match &what {
+        Capture::Input(d) if !d.is_empty() => Some(d.clone()),
+        Capture::Input(_) => default_input(),
+        _ => None,
+    };
+    let meter = Meter::new(&label(&what), device, what == Capture::Loopback);
+    let m2 = meter.clone();
     let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
     let thread = std::thread::Builder::new()
         .name("sound-input".into())
         .spawn(move || {
+            let mut on = |s: &[f32], rate: u32| {
+                m2.feed(s);
+                on_samples(s, rate)
+            };
             let res = match &what {
-                Capture::File(p) => play_file(p, &s2, &tx, &mut on_samples),
-                _ => backend::run(&what, &s2, &tx, &mut on_samples),
+                Capture::File(p) => play_file(p, &s2, &tx, &m2, &mut on),
+                _ => backend::run(&what, &s2, &tx, &m2, &mut on),
             };
             if let Err(e) = res {
+                m2.error(&e);
                 let _ = tx.send(Err(e));
             }
         })
         .map_err(|e| e.to_string())?;
     match rx.recv_timeout(Duration::from_secs(5)) {
-        Ok(Ok(name)) => Ok(SoundInput { stop, thread: Some(thread), name }),
+        Ok(Ok(name)) => Ok(SoundInput { stop, thread: Some(thread), name, meter }),
         Ok(Err(e)) => {
             stop.store(true, Ordering::Relaxed);
             let _ = thread.join();
@@ -119,13 +158,15 @@ pub fn start_capture(what: Capture, mut on_samples: impl FnMut(&[f32], u32) + Se
 }
 
 /// A recording as if it were heard: 10 ms at a time in real time, round and round.
-fn play_file(path: &std::path::Path, stop: &AtomicBool, ready: &Sender<Result<String, String>>, on: &mut dyn FnMut(&[f32], u32)) -> Result<(), String> {
+fn play_file(path: &std::path::Path, stop: &AtomicBool, ready: &Sender<Result<String, String>>, meter: &Meter, on: &mut dyn FnMut(&[f32], u32)) -> Result<(), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("can't read {}: {e}", path.display()))?;
     let audio: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
     if audio.is_empty() {
         return Err("the recording is empty".into());
     }
-    let _ = ready.send(Ok(format!("Test recording ({})", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())));
+    let name = format!("Test recording ({})", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+    meter.opened(&name, "44100 Hz, 1 channel, f32 (a file)", 44_100);
+    let _ = ready.send(Ok(name));
     let rate = 44_100usize;
     let start = Instant::now();
     let mut sent = 0usize;
@@ -252,6 +293,44 @@ pub fn recent_clip(secs: f32) -> Option<Clip> {
     Some(Clip { samples, rate: CLIP_RATE, loopback: c.loopback, source: c.source.clone() })
 }
 
+// ----------------------------------------------------------------- testing every source
+
+/// Listens to this computer's sound and every microphone for `secs` at once and says how each did (the sound check's
+/// "Test every source"). Takes about `secs` (more when a device is slow to open).
+pub fn test_all(secs: f32) -> Vec<SourceCheck> {
+    let def = default_input();
+    let mut wanted = vec![Capture::Loopback];
+    wanted.extend(input_devices().into_iter().filter(|d| !d.is_empty()).map(Capture::Input));
+    if wanted.len() == 1 {
+        // (no names here: the default one)
+        wanted.push(Capture::Input(String::new()));
+    }
+    let threads: Vec<_> = wanted
+        .into_iter()
+        .map(|what| {
+            std::thread::spawn(move || {
+                let loopback = what == Capture::Loopback;
+                let device = match &what {
+                    Capture::Input(d) if !d.is_empty() => Some(d.clone()),
+                    _ => None,
+                };
+                match start_capture(what.clone(), |_, _| {}) {
+                    Ok(input) => {
+                        std::thread::sleep(Duration::from_secs_f32(secs.max(0.5)));
+                        input.meter.check()
+                    }
+                    Err(e) => SourceCheck::failed(&label(&what), device, loopback, &e),
+                }
+            })
+        })
+        .collect();
+    let mut out: Vec<SourceCheck> = threads.into_iter().filter_map(|t| t.join().ok()).collect();
+    for c in out.iter_mut() {
+        c.default = !c.loopback && c.device.is_some() && c.device == def;
+    }
+    out
+}
+
 // ----------------------------------------------------------------- the service
 
 /// Audio from one source, for the analysis thread.
@@ -298,6 +377,23 @@ impl SoundService {
     /// What it listens to now ("This computer's sound (Speakers)", "Microphone (USB Audio)").
     pub fn device_name(&self) -> Option<String> {
         self.running.lock().unwrap().as_ref().map(|r| r.active.lock().unwrap().clone())
+    }
+
+    /// How each source it listens to is doing (empty: not listening).
+    pub fn check(&self) -> Vec<SourceCheck> {
+        let g = self.running.lock().unwrap();
+        let Some(r) = g.as_ref() else { return Vec::new() };
+        let active = r.active.lock().unwrap().clone();
+        let def = default_input();
+        r.inputs
+            .iter()
+            .map(|i| {
+                let mut c = i.meter.check();
+                c.chosen = i.name == active;
+                c.default = !c.loopback && c.device.is_some() && c.device == def;
+                c
+            })
+            .collect()
     }
 
     /// Start listening to what the location's Auto DJ settings say (already listening: nothing changes).
@@ -461,6 +557,7 @@ mod backend {
     //! PulseAudio "simple" API, loaded with dlopen so no build-time dependency is needed. This computer's sound is the
     //! monitor of the default output.
     use super::Capture;
+    use crate::soundcheck::Meter;
     use libloading::{Library, Symbol};
     use std::ffi::{c_char, c_int, c_void, CString};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -498,7 +595,7 @@ mod backend {
     type ReadFn = unsafe extern "C" fn(*mut c_void, *mut c_void, usize, *mut c_int) -> c_int;
     type FreeFn = unsafe extern "C" fn(*mut c_void);
 
-    pub fn run(what: &Capture, stop: &AtomicBool, ready: &Sender<Result<String, String>>, on: &mut dyn FnMut(&[f32], u32)) -> Result<(), String> {
+    pub fn run(what: &Capture, stop: &AtomicBool, ready: &Sender<Result<String, String>>, meter: &Meter, on: &mut dyn FnMut(&[f32], u32)) -> Result<(), String> {
         let lib = unsafe { Library::new("libpulse-simple.so.0") }.map_err(|e| format!("PulseAudio not available: {e}"))?;
         let new: Symbol<NewFn> = unsafe { lib.get(b"pa_simple_new\0") }.map_err(|e| e.to_string())?;
         let read: Symbol<ReadFn> = unsafe { lib.get(b"pa_simple_read\0") }.map_err(|e| e.to_string())?;
@@ -532,6 +629,7 @@ mod backend {
         if s.is_null() {
             return Err(format!("could not open {} (PulseAudio error {err})", name.to_lowercase()));
         }
+        meter.opened(&name, "44100 Hz, 1 channel, float (PulseAudio)", RATE);
         let _ = ready.send(Ok(name));
         let mut buf = vec![0f32; 441];
         while !stop.load(Ordering::Relaxed) {
@@ -549,14 +647,60 @@ mod backend {
 
 #[cfg(windows)]
 mod backend {
+    //! cpal (WASAPI). The stream is opened again when the device stops: it reports an error (unplugged, the default
+    //! speakers changed, a Remote Desktop session connected again) or a microphone sends nothing for a while
+    //! (capture devices send sound all the time, silence included).
     use super::Capture;
+    use crate::soundcheck::{nap, Meter};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::Sender;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    pub fn run(what: &Capture, stop: &AtomicBool, ready: &Sender<Result<String, String>>, on: &mut dyn FnMut(&[f32], u32)) -> Result<(), String> {
+    /// A microphone that sends nothing for this long is opened again.
+    const STALLED: Duration = Duration::from_secs(3);
+
+    /// An open stream and what it collects.
+    struct Open {
+        _stream: cpal::Stream,
+        name: String,
+        rate: u32,
+        queue: Arc<Mutex<Vec<f32>>>,
+        /// The device reported an error.
+        failed: Arc<AtomicBool>,
+    }
+
+    pub fn run(what: &Capture, stop: &AtomicBool, ready: &Sender<Result<String, String>>, meter: &Meter, on: &mut dyn FnMut(&[f32], u32)) -> Result<(), String> {
+        let loopback = *what == Capture::Loopback;
+        let mut started = false;
+        while !stop.load(Ordering::Relaxed) {
+            let open = match open(what, meter) {
+                Ok(o) => o,
+                Err(e) if !started => return Err(e),
+                Err(e) => {
+                    meter.error(&e);
+                    nap(stop, Duration::from_secs(3));
+                    continue;
+                }
+            };
+            if !started {
+                let _ = ready.send(Ok(open.name.clone()));
+                started = true;
+            }
+            match pump(&open, loopback, stop, on) {
+                Some(why) => {
+                    meter.note(&why);
+                    drop(open);
+                    nap(stop, Duration::from_secs(1));
+                }
+                None => break,
+            }
+        }
+        Ok(())
+    }
+
+    fn open(what: &Capture, meter: &Meter) -> Result<Open, String> {
         let host = cpal::default_host();
         let loopback = *what == Capture::Loopback;
         let (dev, cfg) = match what {
@@ -582,35 +726,54 @@ mod backend {
         };
         let dev_name = dev.name().unwrap_or_else(|_| "audio".into());
         let name = if loopback { format!("This computer's sound ({dev_name})") } else { format!("Microphone ({dev_name})") };
-        let channels = cfg.channels() as usize;
         let rate = cfg.sample_rate().0;
+        let format = format!("{rate} Hz, {} channel{}, {:?}", cfg.channels(), if cfg.channels() == 1 { "" } else { "s" }, cfg.sample_format());
         let queue: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
-        let q2 = queue.clone();
-        let err_fn = |e| eprintln!("audio input error: {e}");
+        let failed = Arc::new(AtomicBool::new(false));
+        let (f2, m2) = (failed.clone(), meter.clone());
+        let err = move |e: cpal::StreamError| {
+            f2.store(true, Ordering::Relaxed);
+            m2.error(&e.to_string());
+        };
+        let q = queue.clone();
+        let sc: cpal::StreamConfig = cfg.config();
+        use cpal::SampleFormat as F;
         let stream = match cfg.sample_format() {
-            cpal::SampleFormat::F32 => dev.build_input_stream(
-                &cfg.into(),
-                move |d: &[f32], _: &_| {
-                    let mut q = q2.lock().unwrap();
-                    q.extend(d.chunks(channels).map(|f| f.iter().sum::<f32>() / channels as f32));
-                },
-                err_fn,
-                None,
-            ),
-            cpal::SampleFormat::I16 => dev.build_input_stream(
-                &cfg.into(),
-                move |d: &[i16], _: &_| {
-                    let mut q = q2.lock().unwrap();
-                    q.extend(d.chunks(channels).map(|f| f.iter().map(|v| *v as f32 / 32768.0).sum::<f32>() / channels as f32));
-                },
-                err_fn,
-                None,
-            ),
-            other => return Err(format!("unsupported sample format {other:?}")),
+            F::F32 => build::<f32>(&dev, &sc, q, err),
+            F::I16 => build::<i16>(&dev, &sc, q, err),
+            F::I32 => build::<i32>(&dev, &sc, q, err),
+            F::U16 => build::<u16>(&dev, &sc, q, err),
+            F::U8 => build::<u8>(&dev, &sc, q, err),
+            F::I8 => build::<i8>(&dev, &sc, q, err),
+            F::F64 => build::<f64>(&dev, &sc, q, err),
+            other => return Err(format!("{name} gives sound as {other:?}, which MothDMX can't read")),
         }
-        .map_err(|e| e.to_string())?;
-        stream.play().map_err(|e| e.to_string())?;
-        let _ = ready.send(Ok(name));
+        .map_err(|e| format!("{name} wouldn't open: {e}"))?;
+        stream.play().map_err(|e| format!("{name} wouldn't start: {e}"))?;
+        meter.opened(&name, &format, rate);
+        Ok(Open { _stream: stream, name, rate, queue, failed })
+    }
+
+    /// An input stream that mixes each frame down to mono into `q`.
+    fn build<T>(dev: &cpal::Device, cfg: &cpal::StreamConfig, q: Arc<Mutex<Vec<f32>>>, err: impl FnMut(cpal::StreamError) + Send + 'static) -> Result<cpal::Stream, cpal::BuildStreamError>
+    where
+        T: cpal::SizedSample + Send + 'static,
+        f32: cpal::FromSample<T>,
+    {
+        let channels = (cfg.channels as usize).max(1);
+        dev.build_input_stream(
+            cfg,
+            move |d: &[T], _: &_| {
+                let mut q = q.lock().unwrap();
+                q.extend(d.chunks(channels).map(|f| f.iter().map(|v| <f32 as cpal::FromSample<T>>::from_sample_(*v)).sum::<f32>() / channels as f32));
+            },
+            err,
+            None,
+        )
+    }
+
+    /// Passes the sound on every ~10 ms until asked to stop (None) or the stream stops working (why).
+    fn pump(open: &Open, loopback: bool, stop: &AtomicBool, on: &mut dyn FnMut(&[f32], u32)) -> Option<String> {
         let mut last_audio = Instant::now();
         let mut last_loop = Instant::now();
         while !stop.load(Ordering::Relaxed) {
@@ -618,17 +781,22 @@ mod backend {
             let now = Instant::now();
             let elapsed = now.duration_since(last_loop);
             last_loop = now;
-            let chunk: Vec<f32> = std::mem::take(&mut *queue.lock().unwrap());
+            let chunk: Vec<f32> = std::mem::take(&mut *open.queue.lock().unwrap());
             if !chunk.is_empty() {
                 last_audio = now;
-                on(&chunk, rate);
+                on(&chunk, open.rate);
             } else if loopback && now.duration_since(last_audio) > Duration::from_millis(60) {
                 // Windows sends nothing while nothing plays: that is silence
-                let n = (elapsed.as_secs_f64() * rate as f64) as usize;
-                on(&vec![0.0; n.min(rate as usize)], rate);
+                let n = (elapsed.as_secs_f64() * open.rate as f64) as usize;
+                on(&vec![0.0; n.min(open.rate as usize)], open.rate);
+            }
+            if open.failed.load(Ordering::Relaxed) {
+                return Some("the device stopped working: opening it again".into());
+            }
+            if !loopback && now.duration_since(last_audio) > STALLED {
+                return Some(format!("no sound came from it for {} s: opening it again", STALLED.as_secs()));
             }
         }
-        drop(stream);
-        Ok(())
+        None
     }
 }

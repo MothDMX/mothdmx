@@ -18,6 +18,7 @@ use mothdmx_core::sound::Listen;
 use mothdmx_core::wave::Keep;
 use std::time::Duration;
 
+mod sound;
 mod theme;
 
 /// Behind the lights in the pictures.
@@ -44,6 +45,8 @@ pub struct DjPanel {
     theme_name: String,
     theme_add: bool,
     theme_focus: bool,
+    /// The sound check in "What it listens to".
+    check: sound::CheckPanel,
 }
 
 /// A moment picked on the timeline.
@@ -95,9 +98,14 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     }
     let ai_ready = app.ai.settings.ready();
     let listening_err = app.rt.sound.last_error.lock().unwrap().clone();
+    let sources = app.rt.sound.check();
     let mut act = Act::default();
     {
         let mut e = app.rt.engine.lock().unwrap();
+        if app.dj.check.tick(!sources.is_empty(), &e.show.autodj.listen) {
+            app.dj.mics = None;
+        }
+        let start_err = app.dj.error.clone().or(listening_err.clone());
         let dp = &mut app.dj;
         let assets = &mut app.assets;
         if e.show.patch.is_empty() {
@@ -123,7 +131,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                 for col in c.iter_mut() {
                     col.spacing_mut().item_spacing = vec2(8.0, 10.0);
                 }
-                listen_card(&mut c[0], &mut e, assets, dp, &mut act);
+                listen_card(&mut c[0], &mut e, assets, dp, &sources, start_err.as_deref(), &mut act);
                 music_card(&mut c[0], &mut e);
                 song_card(&mut c[0], &mut e, dp, ai_ready, &mut act);
                 quiet_card(&mut c[0], &mut e, assets);
@@ -133,7 +141,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             });
         } else {
             ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
-            listen_card(ui, &mut e, assets, dp, &mut act);
+            listen_card(ui, &mut e, assets, dp, &sources, start_err.as_deref(), &mut act);
             music_card(ui, &mut e);
             style_card(ui, &mut e, assets);
             song_card(ui, &mut e, dp, ai_ready, &mut act);
@@ -1595,7 +1603,7 @@ fn card_title(ui: &mut Ui, title: &str, note: &str) {
     });
 }
 
-fn listen_card(ui: &mut Ui, e: &mut Engine, assets: &mut super::assets::Assets, dp: &mut DjPanel, act: &mut Act) {
+fn listen_card(ui: &mut Ui, e: &mut Engine, assets: &mut super::assets::Assets, dp: &mut DjPanel, sources: &[mothdmx_core::soundcheck::SourceCheck], error: Option<&str>, act: &mut Act) {
     let ctx = ui.ctx().clone();
     m::card(ui, true, |ui| {
         card_title(ui, "What it listens to", "");
@@ -1644,6 +1652,7 @@ fn listen_card(ui: &mut Ui, e: &mut Engine, assets: &mut super::assets::Assets, 
             Listen::Microphone(_) => "Point the microphone at a speaker. It works at any volume and keeps to the beat while people talk; move it closer if the Sound meter hardly moves. If the music keeps cutting out, turn off the microphone's noise suppression in Windows' sound settings.",
         };
         m::hint(ui, hint);
+        sound::check(ui, e, dp, sources, error, act);
     });
 }
 

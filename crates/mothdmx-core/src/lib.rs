@@ -11,6 +11,7 @@ pub mod show;
 pub mod remote;
 pub mod runtime;
 pub mod sound;
+pub mod soundcheck;
 pub mod sendmessage;
 pub mod custom;
 pub mod ai;
