@@ -1738,6 +1738,35 @@ fn where_it_is(ui: &mut Ui, cx: &mut Cx, ms: &[Mover]) {
     if !hint.is_empty() {
         m::hint(ui, &format!("{hint} It's saved with the location."));
     }
+    up_against(ui, cx.e, &ids);
+}
+
+/// The walls the lights are up against (the 3D stage's right-click menu has the same): they never shine at them, the
+/// red part of the pad. Saved on each light with the rig.
+fn up_against(ui: &mut Ui, e: &mut Engine, ids: &[u32]) {
+    let zones: Vec<Vec<mothdmx_core::fixture::Zone>> = ids.iter().filter_map(|id| e.show.fixture(*id)).map(|f| f.keep_out.clone()).collect();
+    let set = |e: &mut Engine, what: &dyn Fn(&mut Vec<mothdmx_core::fixture::Zone>)| {
+        for f in e.show.patch.iter_mut().filter(|f| ids.contains(&f.id)) {
+            what(&mut f.keep_out);
+        }
+    };
+    m::sub_heading(ui, "Up against a wall");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        let free = zones.iter().all(|z| !mv::Against::of(z).any());
+        if m::pill(ui, "No: shines all round", free).on_hover_text("Nothing right next to it: it may point anywhere, behind it too").clicked() {
+            set(e, &|z| mv::Against::WALLS.iter().for_each(|w| mv::set_against(z, *w, false)));
+        }
+        for w in mv::Against::WALLS {
+            let on = zones.iter().all(|z| z.contains(&w.zone()));
+            let name = w.wall_name();
+            let label = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
+            if m::pill(ui, &label, on).on_hover_text(format!("It never shines at the {name} (nor at the floor or ceiling between it and that wall)")).clicked() {
+                set(e, &|z| mv::set_against(z, w, !on));
+            }
+        }
+    });
+    m::hint(ui, "It never points at a wall it's up against (the red part of the pad). Draw areas of your own on the Moves tab.");
 }
 
 
