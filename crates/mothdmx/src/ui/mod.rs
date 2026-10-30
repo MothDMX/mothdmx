@@ -892,7 +892,7 @@ impl App {
             ui.separator();
             if art_item(ui, &mut self.assets, Art::RibbonFavorite, "Save as favorite").on_hover_text("Keep what the lights show now: the Favourite button puts it out again").clicked() {
                 let mut e = self.rt.engine.lock().unwrap();
-                let snap = e.output().to_vec();
+                let snap = e.output_as_set();
                 e.show.favorite = Some(snap);
                 ui.close_menu();
             }
@@ -1065,7 +1065,7 @@ impl App {
             if let Some(id) = e.selected.iter().next().copied() {
                 let f = e.show.fixture(id).cloned().unwrap();
                 let n = e.show.def_of(&f).channel_count();
-                self.st.clipboard = (0..n).map(|c| e.output()[f.slot(c)]).collect();
+                self.st.clipboard = (0..n).map(|c| e.as_set(f.slot(c))).collect();
             }
             ui.close_menu();
         }

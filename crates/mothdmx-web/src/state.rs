@@ -118,7 +118,7 @@ pub fn snapshot(e: &Engine, out_name: &str, out: &OutputStatus, sound_device: Op
                     "index": c,
                     "name": ch.name,
                     "role": ch.role,
-                    "value": e.programmer.get(&s).copied().unwrap_or_else(|| e.output().get(s).copied().unwrap_or(0)),
+                    "value": e.programmer.get(&s).copied().unwrap_or_else(|| e.as_set(s)),
                     "overridden": e.programmer.contains_key(&s),
                 })
             })

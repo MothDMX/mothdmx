@@ -49,7 +49,7 @@ fn selected(e: &Engine) -> impl Iterator<Item = &PatchedFixture> {
 /// Value a channel has now: the user's value, else what is being sent.
 fn current(e: &Engine, id: u32, ch: usize) -> Option<u8> {
     let s = e.fixture_slot(id, ch)?;
-    Some(e.programmer.get(&s).copied().unwrap_or_else(|| e.output().get(s).copied().unwrap_or(0)))
+    Some(e.programmer.get(&s).copied().unwrap_or_else(|| e.as_set(s)))
 }
 
 fn set(e: &mut Engine, sets: &[(u32, usize, u8)]) {
@@ -291,7 +291,7 @@ pub fn apply(e: &mut Engine, seg: &[&str], b: &Value) -> Option<Result<Value, St
         }
         ["favorite", "save"] => {
             // what the lights show now: the Favorite button puts it out again
-            let snap = e.output().to_vec();
+            let snap = e.output_as_set();
             e.show.favorite = Some(snap);
             Ok(json!({"ok": true, "message": "Kept as the Favorite look"}))
         }

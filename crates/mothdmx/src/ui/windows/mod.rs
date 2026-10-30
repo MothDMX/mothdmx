@@ -227,7 +227,7 @@ pub(super) fn role_state(e: &Engine, role: R) -> Option<(u8, bool)> {
     let f = e.show.fixture(id)?;
     let c = e.show.def_of(f).find(role)?;
     let s = f.slot(c);
-    Some((e.programmer.get(&s).copied().unwrap_or_else(|| e.output()[s]), e.programmer.contains_key(&s)))
+    Some((e.programmer.get(&s).copied().unwrap_or_else(|| e.as_set(s)), e.programmer.contains_key(&s)))
 }
 
 pub(super) fn release_role(e: &mut Engine, role: R) {
@@ -292,7 +292,7 @@ fn fan_base(e: &Engine, s: &WindowStates, id: u32, role: R) -> Option<(usize, u8
     let f = e.show.fixture(id)?;
     let c = e.show.def_of(f).find(role)?;
     let slot = e.fixture_slot(id, c)?;
-    let now = e.programmer.get(&slot).copied().unwrap_or(e.output()[slot]);
+    let now = e.programmer.get(&slot).copied().unwrap_or(e.as_set(slot));
     let base = match s.fan_base.borrow().get(&id) {
         Some(&(written, base)) if written == now => base,
         _ => now,

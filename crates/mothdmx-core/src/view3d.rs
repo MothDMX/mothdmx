@@ -88,7 +88,7 @@ impl Light {
 /// Where a light is aimed: 16-bit pan and tilt (the programmer's value over the output, so dragging shows at once;
 /// 0x8000 = the middle when it has no such channel).
 pub fn aim16(e: &Engine, id: u32, d: &FixtureDef) -> (u16, u16) {
-    let v = |ch: Option<usize>| ch.and_then(|c| e.fixture_slot(id, c)).map(|s| e.programmer.get(&s).copied().unwrap_or_else(|| e.output()[s]));
+    let v = |ch: Option<usize>| ch.and_then(|c| e.fixture_slot(id, c)).map(|s| e.programmer.get(&s).copied().unwrap_or_else(|| e.as_set(s)));
     let axis = |coarse: R, fine: R| match v(d.find(coarse)) {
         Some(hi) => (hi as u16) << 8 | v(d.find(fine)).unwrap_or(0) as u16,
         None => 0x8000,
@@ -129,7 +129,7 @@ pub fn lights(e: &Engine) -> Vec<Light> {
             // a real head can't jump: drawn where its motors have got to
             let now = e.head_angles(f.id).filter(|_| moving).unwrap_or(at);
             let dir = if moving { beam::to_room(&mount, beam::direction(now)) } else { goal };
-            let out = |ch: usize| e.fixture_slot(f.id, ch).map(|s| e.output()[s]).unwrap_or(0);
+            let out = |ch: usize| e.fixture_slot(f.id, ch).map(|s| e.as_set(s)).unwrap_or(0);
             // only heads and scanners have a gobo in the beam (a PAR's "gobo" channel is its programs); a laser's
             // wheel is its patterns
             let laser = body == Body::Laser;

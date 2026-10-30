@@ -100,6 +100,9 @@ pub struct Engine {
     rng: u64,
     playback_values: Vec<Option<u8>>,
     output: Vec<u8>,
+    /// Pan / tilt slots a light's Inverse Pan / Tilt or Swap Pan/Tilt turned round, with the value they had before
+    /// (`as_set`).
+    unflipped: Vec<(usize, u8)>,
     /// What the layers set before live effects and per-fixture processing (master, blackout, invert, keep-out areas,
     /// fog, tests): the values a channel "has" when it is recorded or nudged.
     look: Vec<u8>,
@@ -192,6 +195,7 @@ impl Engine {
             rng: 0x9E37_79B9_7F4A_7C15,
             playback_values: vec![None; slots],
             output: vec![0; slots],
+            unflipped: Vec::new(),
             look: vec![0; slots],
             tap_times: Vec::new(),
             clock: 0.0,
@@ -244,6 +248,21 @@ impl Engine {
 
     pub fn output(&self) -> &[u8] {
         &self.output
+    }
+
+    /// The value slot `s` is sent at as MothDMX means it: the output, with a light's Inverse Pan / Tilt and Swap
+    /// Pan/Tilt undone (they only fix how the real light is wired). Read where a light points from this, never from
+    /// `output`: the 3D views, pads and faders show where the light points in the room.
+    pub fn as_set(&self, s: usize) -> u8 {
+        match self.unflipped.iter().find(|u| u.0 == s) {
+            Some(&(_, v)) => v,
+            None => self.output.get(s).copied().unwrap_or(0),
+        }
+    }
+
+    /// Every slot `as_set`.
+    pub fn output_as_set(&self) -> Vec<u8> {
+        (0..self.output.len()).map(|s| self.as_set(s)).collect()
     }
 
     pub fn universes(&self) -> Vec<[u8; 512]> {
@@ -1693,7 +1712,6 @@ impl Engine {
     /// the first time starts where it is sent.
     fn move_heads(&mut self, dt: f64) {
         use ChannelRole::*;
-        let out = &self.output;
         let targets: Vec<(u32, (f32, f32), f32)> = self
             .show
             .patch
@@ -1703,7 +1721,7 @@ impl Engine {
                 if d.find(Pan).is_none() && d.find(Tilt).is_none() {
                     return None;
                 }
-                let v = |r: ChannelRole| d.find(r).and_then(|c| self.fixture_slot(f.id, c)).and_then(|s| out.get(s).copied());
+                let v = |r: ChannelRole| d.find(r).and_then(|c| self.fixture_slot(f.id, c)).map(|s| self.as_set(s));
                 let axis = |c, fine| v(c).map(|hi| ((hi as u32) << 8 | v(fine).unwrap_or(0) as u32) as f32 / 65535.0).unwrap_or(0.5);
                 let at = crate::beam::Range::of(d).angles((axis(Pan, PanFine), axis(Tilt, TiltFine)));
                 Some((f.id, at, crate::motion::speed_of(v(PtSpeed))))
@@ -1893,8 +1911,9 @@ impl Engine {
         // 5b. super overrides: every light, whatever plays underneath (after the look: never recorded)
         self.super_override.apply(&self.show, &mut out, self.clock);
         // 6-8. per-fixture processing
+        let mut unflipped = Vec::new();
         for f in &self.show.patch {
-            self.fixture_post(f, &mut out);
+            self.fixture_post(f, &mut out, &mut unflipped);
         }
         // fog button (code 176) drives every Fog channel to full while held
         if self.fog {
@@ -1918,10 +1937,14 @@ impl Engine {
                 out[s] = v;
             }
         }
+        unflipped.retain(|&(s, _)| !self.ext_output_mask[s] && !self.test_values.contains_key(&s));
+        self.unflipped = unflipped;
         self.output = out;
     }
 
-    fn fixture_post(&self, f: &PatchedFixture, out: &mut [u8]) {
+    /// Master, blackout, keep-out areas, Inverse / Swap pan-tilt of one light; `unflipped` gets the pan / tilt values
+    /// from before the inverse / swap.
+    fn fixture_post(&self, f: &PatchedFixture, out: &mut [u8], unflipped: &mut Vec<(usize, u8)>) {
         let def = self.show.def_of(f);
         let n = out.len();
         let slot = |c: usize| f.slot(c);
@@ -1986,6 +2009,13 @@ impl Engine {
         }
         // swap / inverse pan-tilt
         let (p, t) = (def.find(ChannelRole::Pan), def.find(ChannelRole::Tilt));
+        if o.swap_pan_tilt || o.invert_pan || o.invert_tilt {
+            for r in [ChannelRole::Pan, ChannelRole::PanFine, ChannelRole::Tilt, ChannelRole::TiltFine] {
+                if let Some(c) = def.find(r) {
+                    unflipped.push((slot(c), out[slot(c)]));
+                }
+            }
+        }
         if o.swap_pan_tilt {
             if let (Some(p), Some(t)) = (p, t) {
                 out.swap(slot(p), slot(t));
@@ -2029,6 +2059,40 @@ mod tests {
     }
 
     use super::*;
+
+    /// Inverse Tilt / Pan and Swap Pan/Tilt only turn round what goes out to the real light: the previews, faders and
+    /// the favourite still see where MothDMX means it to point.
+    #[test]
+    fn inverse_tilt_turns_the_dmx_round_not_where_the_light_points() {
+        let ch = |n: &str, r| crate::fixture::ChannelDef { name: n.into(), role: r, ..Default::default() };
+        let mut show = Show::default();
+        let d = show.add_def(FixtureDef {
+            model: "Head".into(),
+            channels: vec![ch("Pan", ChannelRole::Pan), ch("Tilt", ChannelRole::Tilt), ch("Dimmer", ChannelRole::Intensity)],
+            ..Default::default()
+        });
+        let id = show.patch_fixtures(d, 1, 0, Some(1))[0];
+        let mut e = Engine::new(show);
+        e.set_channel(id, 0, 40);
+        e.set_channel(id, 1, 200);
+        e.tick(0.05);
+        let free = e.head_angles(id).unwrap();
+        e.show.patch[0].options.invert_tilt = true;
+        e.tick(0.05);
+        assert_eq!(&e.output()[0..2], &[40, 55], "the real light gets the tilt turned round");
+        assert_eq!((e.as_set(0), e.as_set(1), e.as_set(2)), (40, 200, 0));
+        assert_eq!(e.head_angles(id).unwrap(), free, "the preview head doesn't move");
+        e.show.patch[0].options.swap_pan_tilt = true;
+        e.show.patch[0].options.invert_pan = true;
+        e.tick(0.05);
+        assert_eq!(&e.output()[0..2], &[55, 215]);
+        assert_eq!(&e.output_as_set()[0..2], &[40, 200]);
+        // a value an outside program sends is the output as it is
+        e.ext_output_mask[1] = true;
+        e.ext_output[1] = 9;
+        e.tick(0.05);
+        assert_eq!(e.as_set(1), 9);
+    }
 
     /// A light moved on the DMX line takes the values set on it along, and the light now on its old channels
     /// doesn't get them.

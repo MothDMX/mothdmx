@@ -391,7 +391,7 @@ fn ids_of(e: &Engine, def: usize) -> Vec<u32> {
 /// Value a channel has now: the user's value, else what is being sent.
 fn current(e: &Engine, id: u32, ch: usize) -> Option<u8> {
     let s = e.fixture_slot(id, ch)?;
-    Some(e.programmer.get(&s).copied().unwrap_or_else(|| e.output()[s]))
+    Some(e.programmer.get(&s).copied().unwrap_or_else(|| e.as_set(s)))
 }
 
 fn pct(v: u8) -> u32 {
@@ -1187,7 +1187,7 @@ fn apply_sets(e: &mut Engine, sets: &[(u32, usize, u8)]) {
 }
 
 fn sets_on(e: &Engine, sets: &[(u32, usize, u8)]) -> bool {
-    !sets.is_empty() && sets.iter().all(|&(id, c, v)| e.fixture_slot(id, c).is_some_and(|s| e.programmer.get(&s).copied().unwrap_or(e.output()[s]) == v))
+    !sets.is_empty() && sets.iter().all(|&(id, c, v)| e.fixture_slot(id, c).is_some_and(|s| e.programmer.get(&s).copied().unwrap_or(e.as_set(s)) == v))
 }
 
 fn strobe(ui: &mut Ui, cx: &mut Cx) {

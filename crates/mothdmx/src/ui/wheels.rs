@@ -811,7 +811,7 @@ pub fn show_window(app: &mut App, ctx: &egui::Context) {
                 let e = app.rt.engine.lock().unwrap();
                 let sel: Vec<u32> = e.show.patch.iter().filter(|f| f.def == w.def && e.selected.contains(&f.id)).map(|f| f.id).collect();
                 let ids = if sel.is_empty() { e.show.patch.iter().filter(|f| f.def == w.def).map(|f| f.id).collect() } else { sel };
-                let cur = ids.first().and_then(|id| e.fixture_slot(*id, ch)).map(|s| e.programmer.get(&s).copied().unwrap_or(e.output()[s]));
+                let cur = ids.first().and_then(|id| e.fixture_slot(*id, ch)).map(|s| e.programmer.get(&s).copied().unwrap_or(e.as_set(s)));
                 (ids, cur)
             };
             egui::ScrollArea::vertical().id_salt("wheel-window-scroll").max_height(ui.available_height() - 60.0).auto_shrink([false, true]).show(ui, |ui| {
