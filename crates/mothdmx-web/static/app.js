@@ -159,6 +159,23 @@ async function connect() {
 }
 function conn() { const c = $('#conn'); c.textContent = S.connected ? 'Live' : 'Offline'; c.classList.toggle('on', S.connected); }
 
+// the pictures on the Super page's gobo / prism / beam tiles: still line drawings (nothing animates, so old tablets keep up)
+const FX_PIC = (body) => `<svg viewBox="0 0 48 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const FX_PICS = {
+  Change: FX_PIC('<circle cx="12" cy="16" r="7"/><path d="M9 13l6 6M15 13l-6 6"/><path d="M22 16h8m-3-3l3 3-3 3"/><circle cx="38" cy="16" r="7"/><path d="M38 9v14M31 16h14"/>'),
+  Mixed: FX_PIC('<circle cx="9" cy="16" r="6"/><path d="M6 13l6 6"/><circle cx="24" cy="16" r="6"/><path d="M24 10v12"/><circle cx="39" cy="16" r="6"/><circle cx="39" cy="16" r="2" fill="currentColor"/>'),
+  Shake: FX_PIC('<circle cx="24" cy="16" r="8"/><path d="M21 13l6 6M27 13l-6 6"/><path d="M8 10q-3 6 0 12M40 10q3 6 0 12"/>'),
+  Spin: FX_PIC('<circle cx="24" cy="16" r="7"/><path d="M24 9v14M17 16h14"/><path d="M36 8a14 14 0 0 1 0 16m0 0l-1-5m1 5l5-2"/>'),
+  In: FX_PIC('<path d="M4 16h14"/><path d="M18 16l26-12M18 16h26M18 16l26 12"/><path d="M15 9l6 7-6 7z" fill="currentColor"/>'),
+  Turning: FX_PIC('<path d="M4 16h12"/><path d="M16 16l22-10M16 16h22M16 16l22 10"/><path d="M42 6a12 12 0 0 1 0 20m0 0l-4-1m4 1l1-4"/>'),
+  InAndOut: FX_PIC('<path d="M4 16h14"/><path d="M18 16l26-12M18 16l26 12" stroke-dasharray="3 4"/><path d="M18 16h26"/><path d="M15 9l6 7-6 7z" fill="currentColor"/>'),
+  Tight: FX_PIC('<circle cx="6" cy="16" r="3" fill="currentColor"/><path d="M8 15l36-3M8 17l36 3"/>'),
+  Wide: FX_PIC('<circle cx="6" cy="16" r="3" fill="currentColor"/><path d="M8 14l36-11M8 18l36 11"/>'),
+  Breathe: FX_PIC('<circle cx="6" cy="16" r="3" fill="currentColor"/><path d="M8 15l36-3M8 17l36 3"/><path d="M8 14l36-11M8 18l36 11" stroke-dasharray="3 4"/>'),
+};
+// a gobo whose picture can't be had (no picture, headless): its number shows instead
+document.addEventListener('error', (e) => { const img = e.target; if (img.tagName === 'IMG' && img.parentElement?.classList.contains('gobo-pic')) img.remove(); }, true);
+
 // derived values for bindings
 function setState(s) {
   s.fx = {}; for (const f of s.fixtures) s.fx[f.id] = f;
@@ -178,6 +195,7 @@ function setState(s) {
   u.fading = st.fade < 1 || st.fade_to < 1;
   u.fadeLabel = st.fade_to < 1 ? 'Fade back in' : 'Fade out';
   u.ownColours = st.colour == null && st.colour_fx == null;
+  u.ownGobos = st.gobo == null && st.gobo_fx == null && st.gobo_move == null;
   u.status = u.on ? 'Super overrides are on' : 'Your lights are following the show';
   u.levelVal = st.level ?? 0;
   u.levelText = st.level == null ? 'as the show' : Math.round(st.level * 100 / 255) + '%';
@@ -332,16 +350,25 @@ const VIEWS = {
   },
 
   super: {
-    key: (s) => { const u = s.super; return JSON.stringify([u.parts, u.movers > 0, u.colour_lights > 0, u.lights, u.kinds, u.colours.map((c) => c.can), (u.colour_fx.find((f) => f.id === u.settings.colour_fx) || {}).two]); },
+    key: (s) => {
+      const u = s.super;
+      return JSON.stringify([u.parts, u.movers > 0, u.colour_lights > 0, u.lights, u.kinds, u.colours.map((c) => c.can), (u.colour_fx.find((f) => f.id === u.settings.colour_fx) || {}).two,
+        u.gobos, u.gobo_lights, u.shake_lights > 0, u.spin_lights > 0, u.prism_lights, u.turning_prisms > 0, u.beam_lights, u.fog_machine]);
+    },
     html: (s) => {
       const u = s.super, st = u.settings;
       const chips = (list, ui, cur) => `<div class="chips">${list.map((f) => `<button class="chip" data-ui="${ui}:${f.id}" data-on="${cur}=${f.id}" title="${esc(f.tip)}">${esc(f.name)}</button>`).join('')}</div>`;
+      // big picture tiles (easy to hit on a touchscreen); the pictures are still drawings, nothing moves (light on old tablets)
+      const tiles = (list, ui, cur) => `<div class="fx-tiles">${list.map((f) => `<button class="fx-tile" data-ui="${ui}:${f.id}" data-on="${cur}=${f.id}" title="${esc(f.tip)}">${FX_PICS[f.id] || ''}<span>${esc(f.name)}</span></button>`).join('')}</div>`;
+      const pinQ = S.pin ? '?pin=' + encodeURIComponent(S.pin) : '';
+      const heads = (n) => `${n} head${n === 1 ? '' : 's'}`;
+      const lightsN = (n) => `${n} light${n === 1 ? '' : 's'}`;
       const two = (u.colour_fx.find((f) => f.id === st.colour_fx) || {}).two;
       // only the colours the lights taking part can make
       const cols = u.colours.filter((c) => c.can > 0);
       const pick = (k, label) => `<div class="slider"><div class="lbl"><span>${label}</span></div><div class="swatches small">${cols.map((c) =>
         `<button class="swatch" style="background:${c.hex}" data-act="super" data-body='{"${k}":[${c.rgb}]}' data-on="super.settings.${k}=${c.rgb}" aria-label="${esc(label + ': ' + c.name)}" title="${esc(c.name)}"></button>`).join('')}</div></div>`;
-      return `<div class="view-head"><h1>Super Overrides</h1>
+      return `<div class="super-page"><div class="view-head"><h1>Super Overrides</h1>
         <button class="btn danger release" data-act="super/release" data-cls="on:super.on">Release all</button></div>
       <section class="card super-which"><div class="card-head"><h2>Which lights</h2><span class="small muted">${u.lights === u.total ? `All ${u.total} take part` : `${u.lights} of ${u.total} take part`}</span></div>
         <div class="chips">${u.kinds.map((k, i) => `<button class="chip kind ${k.inside ? 'on' : 'out'}" data-ui="sup-kind:${i}">${k.inside ? '✓ ' : ''}${esc(k.name)} · ${k.ids.length}${k.inside ? '' : ' · left out'}</button>`).join('')}</div>
@@ -358,6 +385,7 @@ const VIEWS = {
         <button class="btn big" data-toggle="super|super.settings.strobe|strobe">Strobe</button>
         <button class="btn big" data-hold="super/hold|on" data-on="super.settings.strobe_held">Hold to strobe</button>
         <button class="btn big" data-act="super/fade" data-on="super.fading"><span data-text="super.fadeLabel"></span></button>
+        ${u.fog_machine ? '<button class="btn big" data-hold="fog|on" data-on="fog">Hold for fog</button>' : ''}
       </div>
       <div class="grid">
         ${u.colour_lights ? `<section class="card"><h2>Colour</h2>
@@ -366,6 +394,23 @@ const VIEWS = {
           <div class="lbl small muted">Colours that move</div>
           ${chips(u.colour_fx, 'sup-cfx', 'super.settings.colour_fx')}
           ${two ? pick('colour_a', 'First colour') + pick('colour_b', 'Second colour') : ''}
+        </section>` : ''}
+        ${u.gobo_lights ? `<section class="card"><div class="card-head"><h2>Gobos</h2><span class="small muted">${heads(u.gobo_lights)}</span></div>
+          <p class="small muted" style="margin:0">The same gobo in every head. Heads with fewer gobos show one of theirs.</p>
+          <div class="gobo-grid">
+            <button class="gobo-tile" data-ui="sup-gobo:0" data-on="super.ownGobos" title="Every head shows the gobo the show gives it"><span class="gobo-pic open"></span><span>Their own</span></button>
+            ${u.gobos.map((g) => `<button class="gobo-tile" data-ui="sup-gobo:${g.n}" data-on="super.settings.gobo=${g.n}" title="${esc(g.name)}${g.lights < u.gobo_lights ? ` (${g.lights} of ${u.gobo_lights} heads have it)` : ''}" aria-label="Gobo ${g.n}: ${esc(g.name)}"><span class="gobo-pic"><b>${g.n}</b><img src="${g.pic}${pinQ}" alt="" loading="lazy" decoding="async" draggable="false"></span><span>${g.n}</span></button>`).join('')}
+          </div>
+          <div class="lbl small muted">Gobos that change with the music</div>
+          ${tiles(u.gobo_fx, 'sup-gfx', 'super.settings.gobo_fx')}
+          ${u.shake_lights || u.spin_lights ? `<div class="lbl small muted">Moving in the beam</div>
+          ${tiles(u.gobo_moves.filter((m) => (m.id === 'Shake' ? u.shake_lights : u.spin_lights) > 0), 'sup-gmove', 'super.settings.gobo_move')}` : ''}
+        </section>` : ''}
+        ${u.prism_lights || u.beam_lights ? `<section class="card"><h2>Prism and beam</h2>
+          ${u.prism_lights ? `<div class="lbl small muted">Prism · ${lightsN(u.prism_lights)}</div>
+          ${tiles(u.prisms.filter((p) => p.id !== 'Turning' || u.turning_prisms > 0), 'sup-prism', 'super.settings.prism')}` : ''}
+          ${u.beam_lights ? `<div class="lbl small muted">Beam size · ${lightsN(u.beam_lights)}</div>
+          ${tiles(u.beams, 'sup-beam', 'super.settings.beam')}` : ''}
         </section>` : ''}
         <section class="card"><h2>Light patterns</h2>
           <p class="small muted" style="margin:0">The lights take turns, left to right in the room.</p>
@@ -392,7 +437,7 @@ const VIEWS = {
           <div class="seg"><button data-act="super" data-body='{"strobe_own":false}' data-on="super.settings.strobe_own=false">All in step</button>
             <button data-act="super" data-body='{"strobe_own":true}' data-on="super.settings.strobe_own=true">Each its own</button></div>
         </section>
-      </div>`;
+      </div></div>`;
     },
   },
 
@@ -761,6 +806,16 @@ document.addEventListener('click', (e) => {
     case 'sup-cfx': post('super/colours', { fx: s.super.settings.colour_fx === a ? null : a }); break;
     case 'sup-lfx': post('super', { light_fx: s.super.settings.light_fx === a ? null : a }); break;
     case 'sup-dance': post('super', { dance: s.super.settings.dance === a ? null : a }); break;
+    case 'sup-gobo': {
+      const n = +a;
+      if (!n) post('super/stop', { part: 'Gobo' });
+      else post('super', { gobo: s.super.settings.gobo === n ? null : n });
+      break;
+    }
+    case 'sup-gfx': post('super', { gobo_fx: s.super.settings.gobo_fx === a ? null : a }); break;
+    case 'sup-gmove': post('super', { gobo_move: s.super.settings.gobo_move === a ? null : a }); break;
+    case 'sup-prism': post('super', { prism: s.super.settings.prism === a ? null : a }); break;
+    case 'sup-beam': post('super', { beam: s.super.settings.beam === a ? null : a }); break;
     case 'dj-toggle': post(s.autodj.on ? 'autodj/stop' : 'autodj/start'); break;
     case 'dj-song': post('autodj/song', { text: $('#dj-song').value }); break;
     case 'dj-song-clear': post('autodj/song', { text: '' }); break;

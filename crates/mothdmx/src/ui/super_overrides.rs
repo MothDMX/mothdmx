@@ -1,7 +1,8 @@
 //! Super Overrides: one screen to take over every light at once, whatever show, scene or button is playing, without
-//! making anything first. Big buttons for blackout, all on, the strobe (also while held down) and fading out; one
-//! colour for every light; patterns that need no programming (lights taking turns, colours moving along the lights,
-//! moving heads dancing) at one speed that can be tapped to the music. The bar at the top says what is overriding the
+//! making anything first. Big buttons for blackout, all on, the strobe (also while held down), fading out and fog; one
+//! colour for every light; gobos, the prism and the beam size of every head; patterns that need no programming (lights
+//! taking turns, colours moving along the lights, moving heads dancing, gobos changing) at one speed that can be tapped
+//! to the music. The bar at the top says what is overriding the
 //! lights, shows them live and has Release, which goes straight back to the show. The engine side is
 //! `mothdmx_core::super_override`.
 
@@ -11,13 +12,14 @@ use super::live::header;
 use super::modern as m;
 use super::stage;
 use super::theme::*;
+use super::wheels;
 use super::App;
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Layout, Rect, Response, Sense, Stroke, StrokeKind, TextureHandle, Ui};
 use mothdmx_core::beam::Range;
 use mothdmx_core::effects::{Effect, FxKind};
 use mothdmx_core::engine::Engine;
 use mothdmx_core::fixture::FixtureDef;
-use mothdmx_core::super_override::{self as so, ColourFx, Dance, LightFx};
+use mothdmx_core::super_override::{self as so, BeamFx, ColourFx, Dance, GoboFx, GoboMove, LightFx, Part, PrismFx};
 use std::time::Duration;
 
 /// Behind the lights in the pictures.
@@ -28,6 +30,10 @@ const RELEASE: Color32 = Color32::from_rgb(0xE0, 0x3A, 0x2F);
 const DOTS: usize = 5;
 const DEMO_BPM: f32 = 150.0;
 const TILE: egui::Vec2 = egui::vec2(96.0, 66.0);
+/// A gobo to pick: its picture over its number (big enough for a finger).
+const GOBO_TILE: egui::Vec2 = egui::vec2(66.0, 82.0);
+/// Warm light in the pictures.
+const WARM: Color32 = Color32::from_rgb(255, 236, 190);
 /// The big buttons: as wide as five fit on the row, within these.
 const BIG_H: f32 = 106.0;
 const BIG_MIN: f32 = 116.0;
@@ -40,6 +46,8 @@ const TWO_COLUMNS: f32 = 860.0;
 pub struct SuperPanel {
     /// A "Hold to strobe" button is down: the strobe stops when it is let go.
     holding: bool,
+    /// "Hold for fog" is down: the fog stops when it is let go.
+    fogging: bool,
     /// Something that happened by itself, said once ("Nothing was playing, so ...").
     note: Option<String>,
 }
@@ -49,6 +57,10 @@ pub fn let_go(app: &mut App) {
     if app.supers.holding {
         app.supers.holding = false;
         app.rt.engine.lock().unwrap().super_override.strobe_held = false;
+    }
+    if app.supers.fogging {
+        app.supers.fogging = false;
+        app.rt.engine.lock().unwrap().fog = false;
     }
 }
 
@@ -61,6 +73,15 @@ struct Rig {
     colour: usize,
     movers: usize,
     own_strobe: usize,
+    /// Heads with gobos, whose gobos can shake / turn; lights with a prism (one that turns), that size their beam.
+    gobos: usize,
+    shake: usize,
+    spin: usize,
+    prism: usize,
+    turning: usize,
+    beams: usize,
+    /// A fog machine is patched.
+    fog: bool,
     /// Kinds of light taking part that can only switch on and off (a shutter, no dimmer).
     switches: Vec<String>,
 }
@@ -74,6 +95,13 @@ fn rig(e: &Engine) -> Rig {
         colour: count(so::has_colour),
         movers: count(so::moves),
         own_strobe: count(so::can_strobe),
+        gobos: count(so::has_gobos),
+        shake: count(so::can_shake),
+        spin: count(so::can_spin),
+        prism: count(|d| so::has_prism(d, false)),
+        turning: count(|d| so::has_prism(d, true)),
+        beams: count(so::sizes_beam),
+        fog: e.show.patch.iter().any(|f| e.show.def_of(f).find(mothdmx_core::fixture::ChannelRole::Fog).is_some()),
         switches: {
             let mut names: Vec<String> = Vec::new();
             for f in ids.iter().filter_map(|id| e.show.fixture(*id)).filter(|f| so::only_switches(e.show.def_of(f))) {
@@ -116,7 +144,10 @@ fn light_them_up(e: &mut Engine, sp: &mut SuperPanel) {
 pub fn panel(app: &mut App, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let t = ctx.input(|i| i.time);
-    ctx.request_repaint_after(Duration::from_millis(33));
+    // smooth while something runs or the pointer is on the page (pictures move on hover); calmer otherwise, so an
+    // older PC isn't kept busy drawing a page nobody touches
+    let busy = app.rt.engine.lock().unwrap().super_on() || ui.ui_contains_pointer();
+    ctx.request_repaint_after(Duration::from_millis(if busy { 33 } else { 100 }));
     let mut add_lights = false;
     {
         let mut e = app.rt.engine.lock().unwrap();
@@ -137,31 +168,44 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             which_lights(ui, &mut e);
             ui.add_space(2.0);
             let r = rig(&e);
-            let mut held = false;
+            let (mut held, mut fog) = (false, false);
             status(ui, &mut e, sp, &r);
             ui.add_space(2.0);
-            big_buttons(ui, &mut e, &mut app.assets, &r, &mut held);
+            big_buttons(ui, &mut e, &mut app.assets, &r, &mut held, &mut fog);
             ui.add_space(4.0);
+            let assets = &mut app.assets;
             if ui.available_width() >= TWO_COLUMNS {
                 ui.columns(2, |c| {
                     for col in c.iter_mut() {
                         col.spacing_mut().item_spacing = vec2(8.0, 10.0);
                     }
                     colour_card(&mut c[0], &mut e, sp, &r, t);
+                    gobo_card(&mut c[0], &mut e, sp, assets, &r, t);
                     brightness_card(&mut c[0], &mut e, &r);
                     strobe_card(&mut c[0], &mut e, &r, &mut held);
                     light_card(&mut c[1], &mut e, &r, t);
                     dance_card(&mut c[1], &mut e, &r, t);
+                    beam_card(&mut c[1], &mut e, sp, &r, t);
                     speed_card(&mut c[1], &mut e);
                 });
             } else {
                 ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
                 colour_card(ui, &mut e, sp, &r, t);
+                gobo_card(ui, &mut e, sp, assets, &r, t);
+                beam_card(ui, &mut e, sp, &r, t);
                 light_card(ui, &mut e, &r, t);
                 dance_card(ui, &mut e, &r, t);
                 speed_card(ui, &mut e);
                 brightness_card(ui, &mut e, &r);
                 strobe_card(ui, &mut e, &r, &mut held);
+            }
+            // "Hold for fog": fog while the button is down
+            if fog {
+                e.fog = true;
+                sp.fogging = true;
+            } else if sp.fogging {
+                e.fog = false;
+                sp.fogging = false;
             }
             // "Hold to strobe": strobes while a hold button is down
             if held {
@@ -419,14 +463,15 @@ fn fade_picture(p: &egui::Painter, r: Rect, out: bool) {
     }
 }
 
-/// Blackout, All on, Strobe, Hold to strobe, Fade out / back in.
-fn big_buttons(ui: &mut Ui, e: &mut Engine, assets: &mut super::assets::Assets, r: &Rig, held: &mut bool) {
+/// Blackout, All on, Strobe, Hold to strobe, Fade out / back in, and Hold for fog when there is a fog machine.
+fn big_buttons(ui: &mut Ui, e: &mut Engine, assets: &mut super::assets::Assets, r: &Rig, held: &mut bool, fog: &mut bool) {
     let ctx = ui.ctx().clone();
     let dim_ok = r.bright > 0;
     let no_light = why(r, "None of your lights have a dimmer, shutter or colour LEDs.");
     let no_light = no_light.as_str();
     let gap = 10.0;
-    let w = ((ui.available_width() - 4.0 * gap) / 5.0).floor().clamp(BIG_MIN, BIG_MAX);
+    let n = if r.fog { 6.0 } else { 5.0 };
+    let w = ((ui.available_width() - (n - 1.0) * gap) / n).floor().clamp(BIG_MIN, BIG_MAX);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(gap, gap);
         let tex = assets.art(&ctx, Art::QuickOff);
@@ -472,6 +517,14 @@ fn big_buttons(ui: &mut Ui, e: &mut Engine, assets: &mut super::assets::Assets, 
             if resp.on_hover_text(tip).clicked() {
                 e.super_override.fade(!out);
             }
+        }
+        if r.fog {
+            let tex = assets.art(&ctx, Art::QuickFog);
+            let resp = big_tile(ui, w, "Hold for fog", "while you hold it", e.fog, true, false, |p, rc| art(p, rc, &tex));
+            if resp.is_pointer_button_down_on() {
+                *fog = true;
+            }
+            resp.on_hover_text("Every fog machine puffs while you hold it down, stops when you let go.");
         }
     });
 }
@@ -785,12 +838,273 @@ fn dance_card(ui: &mut Ui, e: &mut Engine, r: &Rig, t: f64) {
     });
 }
 
+/// A gobo in the dark circle of a picture: the open beam (`kind` None) or one of three patterns, turned by `turn`.
+fn mini_gobo(p: &egui::Painter, c: egui::Pos2, rad: f32, kind: Option<usize>, turn: f32) {
+    p.circle_filled(c, rad + 2.0, Color32::from_rgba_unmultiplied(255, 220, 150, 40));
+    match kind {
+        None => {
+            p.circle_filled(c, rad, WARM);
+        }
+        Some(k) => {
+            p.circle_filled(c, rad, Color32::from_gray(25));
+            let at = |a: f32, d: f32| c + vec2(a.cos(), a.sin()) * d;
+            match k % 3 {
+                // four light petals
+                0 => {
+                    for i in 0..4 {
+                        p.circle_filled(at(turn + i as f32 * std::f32::consts::FRAC_PI_2, rad * 0.5), rad * 0.36, WARM);
+                    }
+                }
+                // a ring of dots round one
+                1 => {
+                    p.circle_filled(c, rad * 0.24, WARM);
+                    for i in 0..6 {
+                        p.circle_filled(at(turn + i as f32 * std::f32::consts::TAU / 6.0, rad * 0.68), rad * 0.17, WARM);
+                    }
+                }
+                // spokes
+                _ => {
+                    for i in 0..3 {
+                        let a = turn + i as f32 * std::f32::consts::TAU / 3.0;
+                        p.line_segment([at(a, rad * 0.9), at(a + std::f32::consts::PI, rad * 0.9)], Stroke::new(rad * 0.22, WARM));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn paint_gobo_fx(p: &egui::Painter, r: Rect, fx: GoboFx, t: f64) {
+    let bar = (t * DEMO_BPM as f64 / 60.0 / 4.0).floor() as usize;
+    let gap = r.width() / 3.0;
+    let rad = (gap * 0.36).min(r.height() * 0.42);
+    for i in 0..3 {
+        let c = pos2(r.left() + gap * (i as f32 + 0.5), r.center().y);
+        let k = match fx {
+            GoboFx::Change => bar,
+            GoboFx::Mixed => bar + i,
+        };
+        mini_gobo(p, c, rad, Some(k), 0.0);
+    }
+}
+
+fn paint_gobo_move(p: &egui::Painter, r: Rect, mv: GoboMove, t: f64) {
+    let rad = r.height() * 0.44;
+    let (shift, turn) = match mv {
+        GoboMove::Shake => (((t * 30.0).sin() * 2.5) as f32, ((t * 23.0).sin() * 0.12) as f32),
+        GoboMove::Spin => (0.0, (t * 1.6) as f32),
+    };
+    mini_gobo(p, r.center() + vec2(shift, 0.0), rad, Some(0), turn);
+}
+
+/// A light on the left and its beam to the right: split by a prism (still, turning, or in and out).
+fn paint_prism(p: &egui::Painter, r: Rect, fx: PrismFx, t: f64) {
+    let src = pos2(r.left() + 6.0, r.center().y);
+    let beats = t * DEMO_BPM as f64 / 60.0;
+    let split = fx != PrismFx::InAndOut || (beats / 2.0).floor() as u64 % 2 == 0;
+    let ray = Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(255, 236, 190, 200));
+    p.circle_filled(src, 4.0, WARM);
+    if !split {
+        p.line_segment([src, pos2(r.right(), src.y)], Stroke::new(3.0_f32, WARM));
+        return;
+    }
+    let mid = pos2(r.left() + r.width() * 0.3, src.y);
+    p.line_segment([src, mid], Stroke::new(3.0_f32, WARM));
+    // a little triangle: the prism
+    let tri = vec![mid + vec2(-4.0, -6.0), mid + vec2(4.0, 0.0), mid + vec2(-4.0, 6.0)];
+    p.add(egui::Shape::convex_polygon(tri, Color32::from_rgb(170, 225, 255), Stroke::NONE));
+    let spin = if fx == PrismFx::Turning { (t * 2.2) as f32 } else { 0.0 };
+    for k in 0..3 {
+        let a = spin + k as f32 * std::f32::consts::TAU / 3.0;
+        let end = pos2(r.right() - 2.0, r.center().y + a.sin() * r.height() * 0.42);
+        p.line_segment([mid, end], ray);
+        p.circle_filled(end, 2.5, WARM);
+    }
+}
+
+/// A light on the left and its cone: tight, wide and soft, or opening and closing.
+fn paint_beam(p: &egui::Painter, r: Rect, fx: BeamFx, t: f64) {
+    let src = pos2(r.left() + 6.0, r.center().y);
+    let beats = t * DEMO_BPM as f64 / 60.0;
+    let open = match fx {
+        BeamFx::Tight => 0.0,
+        BeamFx::Wide => 1.0,
+        BeamFx::Breathe => (0.5 - 0.5 * (beats / 8.0 * std::f64::consts::TAU).cos()) as f32,
+    };
+    let half = r.height() * (0.1 + 0.4 * open);
+    let alpha = (170.0 - 100.0 * open) as u8;
+    let cone = vec![src, pos2(r.right(), r.center().y - half), pos2(r.right(), r.center().y + half)];
+    p.add(egui::Shape::convex_polygon(cone, Color32::from_rgba_unmultiplied(255, 236, 190, alpha), Stroke::NONE));
+    p.circle_filled(src, 4.0, WARM);
+}
+
+/// A gobo to pick: the picture in a dark circle, its number under it.
+fn gobo_tile(ui: &mut Ui, label: &str, on: bool, paint: impl FnOnce(&egui::Painter, Rect)) -> Response {
+    let enabled = ui.is_enabled();
+    let (r, resp) = ui.allocate_exact_size(GOBO_TILE, if enabled { Sense::click() } else { Sense::hover() });
+    let p = ui.painter();
+    let (fill, stroke) = if on {
+        (accent_soft(), Stroke::new(2.5_f32, m::ACCENT))
+    } else if resp.hovered() {
+        (accent_soft(), Stroke::new(1.0_f32, m::ACCENT))
+    } else {
+        (bg(), Stroke::new(1.0_f32, card_border()))
+    };
+    p.rect(r, 10.0, fill, stroke, StrokeKind::Inside);
+    let pic = Rect::from_center_size(pos2(r.center().x, r.top() + 32.0), vec2(52.0, 52.0));
+    p.circle_filled(pic.center(), 26.0, STAGE);
+    paint(&p.with_clip_rect(pic.expand(1.0)), pic);
+    let col = if on { accent_dark() } else { ink() };
+    let g = m::clipped(ui, label, bold(12.0), col, r.width() - 6.0);
+    ui.painter().galley(pos2(r.center().x - g.size().x / 2.0, r.bottom() - 20.0), g, col);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// What is on in parts `of`, in words ("Prism in · Tight beams").
+fn on_words(e: &Engine, of: &[Part]) -> Option<String> {
+    let words: Vec<String> = e.super_override.parts().into_iter().filter(|p| of.contains(&p.0)).map(|p| p.1).collect();
+    (!words.is_empty()).then(|| words.join(" · "))
+}
+
+/// The same gobo in every head, gobos changing with the music, and the gobo shaking or turning.
+fn gobo_card(ui: &mut Ui, e: &mut Engine, sp: &mut SuperPanel, assets: &mut super::assets::Assets, r: &Rig, t: f64) {
+    let avail = r.gobos > 0;
+    let state = on_words(e, &[Part::Gobo]);
+    m::card_lit(ui, avail, state.is_some(), |ui| {
+        card_head(ui, Icon::Gobo, "Gobos", state.as_deref(), "Off: their own gobos", avail);
+        if !avail {
+            m::hint(ui, &why(r, "None of your lights has a gobo wheel. This is for moving heads and scanners with gobos."));
+            return;
+        }
+        m::hint(ui, &format!("The same gobo in all {} at once. Heads with fewer gobos show one of theirs.", plural(r.gobos, "head")));
+        let ctx = ui.ctx().clone();
+        let choices = so::gobo_choices(&e.show, &r.ids);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            let own = !e.super_override.gobos();
+            if gobo_tile(ui, "Their own", own, |p, rc| mini_gobo(p, rc.center(), 22.0, None, 0.0)).on_hover_text("Every head shows the gobo the show gives it").clicked() {
+                e.super_override.stop(Part::Gobo);
+            }
+            for g in &choices {
+                let Some(slot) = e.show.library.get(g.def).and_then(|d| d.gobo_wheels.first()).and_then(|w| w.slots.get(g.slot)).cloned() else { continue };
+                let pic = assets.get(&ctx, "Gobos", &slot.image);
+                let on = e.super_override.gobo == Some(g.n);
+                let resp = gobo_tile(ui, &format!("{}", g.n), on, |p, rc| wheels::paint_slot(p, rc, &slot, pic.as_ref(), true));
+                let mut tip = format!("Gobo {}: {}", g.n, g.name);
+                if g.lights < r.gobos {
+                    tip += &format!("\n{} of your {} heads have it; the others show one of theirs.", g.lights, r.gobos);
+                }
+                if on {
+                    tip += "\nClick again to go back to their own gobos.";
+                }
+                if resp.on_hover_text(tip).clicked() {
+                    e.super_override.set_gobo(if on { None } else { Some(g.n) });
+                    if !on {
+                        light_them_up(e, sp);
+                    }
+                }
+            }
+        });
+        m::sub_heading(ui, "Gobos that change with the music");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for fx in GoboFx::ALL {
+                let on = e.super_override.gobo_fx == Some(fx);
+                let resp = tile(ui, fx.name(), on, fx == GoboFx::Change || r.gobos > 1, t, |p, rc, t| paint_gobo_fx(p, rc, fx, t));
+                let tip = if on { format!("{}. Click to stop.", fx.tip()) } else { fx.tip().to_string() };
+                if resp.on_hover_text(tip).clicked() {
+                    e.super_override.set_gobo_fx(if on { None } else { Some(fx) });
+                    if !on {
+                        light_them_up(e, sp);
+                    }
+                }
+            }
+        });
+        if r.shake > 0 || r.spin > 0 {
+            m::sub_heading(ui, "Moving in the beam");
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                for mv in GoboMove::ALL {
+                    let can = if mv == GoboMove::Shake { r.shake } else { r.spin };
+                    let on = e.super_override.gobo_move == Some(mv);
+                    let resp = tile(ui, mv.name(), on, can > 0, t, |p, rc, t| paint_gobo_move(p, rc, mv, t));
+                    if can == 0 {
+                        resp.on_hover_text(if mv == GoboMove::Shake { "None of your heads' charts has a gobo shake." } else { "None of your heads can turn its gobo." });
+                        continue;
+                    }
+                    let mut tip = format!("{} ({} of {})", mv.tip(), can, plural(r.gobos, "head"));
+                    if e.super_override.gobo.is_none() && e.super_override.gobo_fx.is_none() {
+                        tip += ". With no gobo picked, gobo 1 goes in.";
+                    }
+                    if resp.on_hover_text(tip).clicked() {
+                        e.super_override.gobo_move = if on { None } else { Some(mv) };
+                        if !on {
+                            light_them_up(e, sp);
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// The prism (in, turning, in and out on the beat) and how wide the beams are.
+fn beam_card(ui: &mut Ui, e: &mut Engine, sp: &mut SuperPanel, r: &Rig, t: f64) {
+    let avail = r.prism > 0 || r.beams > 0;
+    let state = on_words(e, &[Part::Prism, Part::Beam]);
+    m::card_lit(ui, avail, state.is_some(), |ui| {
+        card_head(ui, Icon::Beam, "Prism and beam", state.as_deref(), "Off: as the show has them", avail);
+        if !avail {
+            m::hint(ui, &why(r, "None of your lights has a prism, a zoom, frost or an iris."));
+            return;
+        }
+        if r.prism > 0 {
+            m::sub_heading(ui, &format!("Prism · {}", plural(r.prism, "light")));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                for fx in PrismFx::ALL {
+                    if fx == PrismFx::Turning && r.turning == 0 {
+                        continue;
+                    }
+                    let on = e.super_override.prism == Some(fx);
+                    let resp = tile(ui, fx.name(), on, true, t, |p, rc, t| paint_prism(p, rc, fx, t));
+                    let tip = if on { format!("{}. Click to take it out.", fx.tip()) } else { fx.tip().to_string() };
+                    if resp.on_hover_text(tip).clicked() {
+                        e.super_override.prism = if on { None } else { Some(fx) };
+                        if !on {
+                            light_them_up(e, sp);
+                        }
+                    }
+                }
+            });
+        }
+        if r.beams > 0 {
+            m::sub_heading(ui, &format!("Beam size · {}", plural(r.beams, "light")));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                for fx in BeamFx::ALL {
+                    let on = e.super_override.beam == Some(fx);
+                    let resp = tile(ui, fx.name(), on, true, t, |p, rc, t| paint_beam(p, rc, fx, t));
+                    let tip = if on { format!("{}. Click to let go.", fx.tip()) } else { fx.tip().to_string() };
+                    if resp.on_hover_text(tip).clicked() {
+                        e.super_override.beam = if on { None } else { Some(fx) };
+                        if !on {
+                            light_them_up(e, sp);
+                        }
+                    }
+                }
+            });
+        }
+        m::hint(ui, "Read from each light's DMX chart: a light whose chart doesn't say how is left as it is.");
+    });
+}
+
 /// How fast the patterns go, and tap to the music.
 fn speed_card(ui: &mut Ui, e: &mut Engine) {
     let bpm = e.super_override.bpm;
     m::card(ui, true, |ui| {
         card_head(ui, Icon::Sound, "Speed of the patterns", None, &format!("{bpm:.0} BPM"), true);
-        m::hint(ui, "How fast the lights take turns, the colours move and the heads dance. Tap along with the music (3 taps or more) and the patterns follow the beat.");
+        m::hint(ui, "How fast the lights take turns, the colours move, the heads dance and the gobos change. Tap along with the music (3 taps or more) and the patterns follow the beat.");
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             for (name, v) in [("Slow", 80.0), ("Medium", 120.0), ("Fast", 160.0), ("Very fast", 210.0)] {

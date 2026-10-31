@@ -287,6 +287,25 @@ pre { background: var(--surface-2); border: 1px solid var(--line); border-radius
 .chip.kind.out { opacity: .6; border-style: dashed; }
 .super-which .card-head { flex-wrap: wrap; gap: 4px 10px; }
 .chip.kind { white-space: normal; text-align: left; max-width: 100%; }
+/* Super page: big targets for touchscreens; plain colours and no animation, so older tablets keep up */
+.super-page .chip { min-height: 44px; padding: 8px 14px; font-size: 14px; }
+.super-page .swatches { grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 8px; }
+.super-page .swatch { height: 48px; }
+.super-page .swatches.small { grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); }
+.super-page .swatches.small .swatch { height: 40px; }
+.super-page .lbl { margin-top: 6px; }
+.fx-tiles { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+.fx-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 76px; padding: 8px 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; line-height: 1.2; text-align: center; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.fx-tile svg { width: 48px; height: 32px; flex: none; }
+.fx-tile:active, .gobo-tile:active { transform: scale(.97); }
+.fx-tile.on, .gobo-tile.on { background: var(--live); border-color: var(--live); color: var(--live-ink); }
+.gobo-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
+.gobo-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.gobo-pic { position: relative; width: 56px; height: 56px; border-radius: 50%; background: #10141c; overflow: hidden; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 1px rgba(0, 0, 0, .3); }
+.gobo-pic b { color: #e8edf5; font-size: 20px; }
+.gobo-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.gobo-pic.open { background: radial-gradient(circle, #fff6e0 0, #f2e2b6 55%, #10141c 58%); }
+.gobo-tile.on .gobo-pic { box-shadow: 0 0 0 3px var(--live-ink); }
 
 /* Auto DJ */
 .dj-go { min-width: 170px; }

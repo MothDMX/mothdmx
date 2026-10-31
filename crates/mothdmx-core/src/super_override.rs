@@ -10,9 +10,12 @@
 //! Each light gets them the way it can: brightness through its dimmers (else its shutter, else its colour LEDs), colour
 //! through its red / green / blue, its cyan / magenta / yellow or the nearest slot of its colour wheel, and the strobe in
 //! step through its brightness (its own strobe channel is held steady meanwhile) or, when asked, with its own strobe.
+//! Moving heads also get gobos (one for all, changing on the bar, shaking or turning), and every light that has them a
+//! prism and a beam size (zoom, frost, iris), read from their DMX charts (`autodj::extras`).
 
+use crate::autodj::extras;
 use crate::effects::{self, rainbow, Effect, FxKind, FxStyle};
-use crate::fixture::{ChannelRole as R, FixtureDef, PatchedFixture};
+use crate::fixture::{is_open_slot, is_wheel_effect, ChannelRole as R, FixtureDef, PatchedFixture};
 use crate::show::Show;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -27,6 +30,11 @@ pub const MAX_BPM: f32 = 300.0;
 const FLASH: f64 = 0.06;
 /// Beats one round through the rainbow takes (two bars).
 const RAINBOW_BEATS: f64 = 8.0;
+/// Beats a gobo stays before the next one (a bar), and a breathing beam takes to go wide and back (two bars).
+const GOBO_BEATS: f64 = 4.0;
+const BREATHE_BEATS: f64 = 8.0;
+/// Gobos offered to pick from (the wheels with more have them in "Change on the bar").
+pub const MAX_GOBOS: usize = 12;
 const WHITE: (u8, u8, u8) = (255, 255, 255);
 /// Colour LEDs, in the order their values are written.
 const LEDS: [R; 7] = [R::Red, R::Green, R::Blue, R::White, R::White2, R::Amber, R::Uv];
@@ -217,6 +225,112 @@ impl Dance {
     }
 }
 
+/// Gobos that change by themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GoboFx {
+    Change,
+    Mixed,
+}
+
+impl GoboFx {
+    pub const ALL: [GoboFx; 2] = [GoboFx::Change, GoboFx::Mixed];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            GoboFx::Change => "New each bar",
+            GoboFx::Mixed => "All different",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            GoboFx::Change => "Every head shows the same gobo and they all change to the next one every bar",
+            GoboFx::Mixed => "Each head shows a different gobo, and they move on every bar",
+        }
+    }
+}
+
+/// The gobo moving in the beam.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GoboMove {
+    Shake,
+    Spin,
+}
+
+impl GoboMove {
+    pub const ALL: [GoboMove; 2] = [GoboMove::Shake, GoboMove::Spin];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            GoboMove::Shake => "Shake",
+            GoboMove::Spin => "Turn",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            GoboMove::Shake => "The gobo wobbles in the beam (heads whose chart has a shake for it)",
+            GoboMove::Spin => "The gobo turns slowly (heads with a gobo rotation channel)",
+        }
+    }
+}
+
+/// The prism: one beam split into several.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PrismFx {
+    In,
+    Turning,
+    InAndOut,
+}
+
+impl PrismFx {
+    pub const ALL: [PrismFx; 3] = [PrismFx::In, PrismFx::Turning, PrismFx::InAndOut];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            PrismFx::In => "Prism in",
+            PrismFx::Turning => "Turning",
+            PrismFx::InAndOut => "In and out",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            PrismFx::In => "Each beam splits into several",
+            PrismFx::Turning => "The split beams turn round (lights whose prism can turn; the others just put it in)",
+            PrismFx::InAndOut => "The prism goes in for two beats and out for two, with the music",
+        }
+    }
+}
+
+/// How wide the beams are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BeamFx {
+    Tight,
+    Wide,
+    Breathe,
+}
+
+impl BeamFx {
+    pub const ALL: [BeamFx; 3] = [BeamFx::Tight, BeamFx::Wide, BeamFx::Breathe];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            BeamFx::Tight => "Tight beams",
+            BeamFx::Wide => "Wide and soft",
+            BeamFx::Breathe => "Breathing",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            BeamFx::Tight => "Narrow, sharp beams that cut through haze (zoom in, iris closed down)",
+            BeamFx::Wide => "Wide, soft washes of light (zoom out, frost in)",
+            BeamFx::Breathe => "The beams slowly open wide and close again, every two bars",
+        }
+    }
+}
+
 /// One thing that can be on, to show it and turn it off by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Part {
@@ -227,6 +341,9 @@ pub enum Part {
     ColourFx,
     LightFx,
     Dance,
+    Gobo,
+    Prism,
+    Beam,
 }
 
 /// The super overrides: what is on and how. Live only (`Engine::super_override`): a new location starts with none.
@@ -254,6 +371,14 @@ pub struct SuperOverride {
     /// Moving heads dancing, and how far they move (0-255).
     pub dance: Option<Dance>,
     pub dance_size: u8,
+    /// The same gobo in every head: the n-th gobo of its wheel, from 1 (a wheel with fewer starts again). None = their own.
+    pub gobo: Option<u8>,
+    /// Gobos that change by themselves (instead of one gobo).
+    pub gobo_fx: Option<GoboFx>,
+    /// The gobo shaking or turning (gobo 1 when none is picked: an open beam shows neither).
+    pub gobo_move: Option<GoboMove>,
+    pub prism: Option<PrismFx>,
+    pub beam: Option<BeamFx>,
     /// Beats per minute the patterns go at.
     pub bpm: f32,
     /// The patterns go with the music: at the Auto DJ's tempo, on its beat, while it plays (`follow`, every frame).
@@ -298,6 +423,11 @@ impl Default for SuperOverride {
             light_fx: None,
             dance: None,
             dance_size: 110,
+            gobo: None,
+            gobo_fx: None,
+            gobo_move: None,
+            prism: None,
+            beam: None,
             bpm: 120.0,
             with_music: false,
             fade: 1.0,
@@ -317,7 +447,12 @@ impl Default for SuperOverride {
 impl SuperOverride {
     /// Something is overriding the lights.
     pub fn active(&self) -> bool {
-        self.level.is_some() || self.strobing() || self.colour.is_some() || self.patterns() || self.fading()
+        self.level.is_some() || self.strobing() || self.colour.is_some() || self.patterns() || self.fading() || self.gobos() || self.prism.is_some() || self.beam.is_some()
+    }
+
+    /// The gobos are overridden.
+    pub fn gobos(&self) -> bool {
+        self.gobo.is_some() || self.gobo_fx.is_some() || self.gobo_move.is_some()
     }
 
     pub fn strobing(&self) -> bool {
@@ -329,15 +464,20 @@ impl SuperOverride {
         self.fade < 1.0 || self.fade_to < 1.0
     }
 
-    /// A pattern runs (lights, colours or movement).
+    /// A pattern runs (lights, colours, movement, gobos or beams going with the beat).
     pub fn patterns(&self) -> bool {
-        self.light_fx.is_some() || self.colour_fx.is_some() || self.dance.is_some()
+        self.light_fx.is_some()
+            || self.colour_fx.is_some()
+            || self.dance.is_some()
+            || self.gobo_fx.is_some()
+            || self.prism == Some(PrismFx::InAndOut)
+            || self.beam == Some(BeamFx::Breathe)
     }
 
     /// Let go of everything: the lights go back to what plays underneath. Speeds, colours and the lights left out stay
     /// for next time.
     pub fn release(&mut self) {
-        for p in [Part::Level, Part::Fade, Part::Strobe, Part::Colour, Part::ColourFx, Part::LightFx, Part::Dance] {
+        for p in [Part::Level, Part::Fade, Part::Strobe, Part::Colour, Part::ColourFx, Part::LightFx, Part::Dance, Part::Gobo, Part::Prism, Part::Beam] {
             self.stop(p);
         }
     }
@@ -358,6 +498,29 @@ impl SuperOverride {
             Part::ColourFx => self.colour_fx = None,
             Part::LightFx => self.light_fx = None,
             Part::Dance => self.dance = None,
+            Part::Gobo => {
+                self.gobo = None;
+                self.gobo_fx = None;
+                self.gobo_move = None;
+            }
+            Part::Prism => self.prism = None,
+            Part::Beam => self.beam = None,
+        }
+    }
+
+    /// The same gobo in every head (gobos changing by themselves stop).
+    pub fn set_gobo(&mut self, g: Option<u8>) {
+        self.gobo = g.filter(|g| *g > 0);
+        if self.gobo.is_some() {
+            self.gobo_fx = None;
+        }
+    }
+
+    /// Gobos changing by themselves (one gobo for all stops).
+    pub fn set_gobo_fx(&mut self, fx: Option<GoboFx>) {
+        self.gobo_fx = fx;
+        if fx.is_some() {
+            self.gobo = None;
         }
     }
 
@@ -413,6 +576,12 @@ impl SuperOverride {
         } else if given("colour_fx") {
             self.colour = None;
         }
+        if given("gobo") {
+            self.gobo_fx = None;
+        } else if given("gobo_fx") {
+            self.gobo = None;
+        }
+        self.gobo = self.gobo.filter(|g| *g > 0);
         self.strobe_hz = self.strobe_hz.clamp(MIN_HZ, MAX_HZ);
         self.bpm = self.bpm.clamp(MIN_BPM, MAX_BPM);
         self.fade = self.fade.clamp(0.0, 1.0);
@@ -454,6 +623,21 @@ impl SuperOverride {
         }
         if let Some(d) = self.dance {
             v.push((Part::Dance, format!("Heads: {}", d.name().to_lowercase())));
+        }
+        if self.gobos() {
+            let what = match (self.gobo_fx, self.gobo) {
+                (Some(fx), _) => format!("Gobos: {}", fx.name().to_lowercase()),
+                (None, Some(g)) => format!("Gobo {g}"),
+                (None, None) => "Gobo 1".to_string(),
+            };
+            let how = self.gobo_move.map(|m| format!(", {}", if m == GoboMove::Shake { "shaking" } else { "turning" })).unwrap_or_default();
+            v.push((Part::Gobo, format!("{what}{how}")));
+        }
+        if let Some(p) = self.prism {
+            v.push((Part::Prism, if p == PrismFx::In { "Prism in".to_string() } else { format!("Prism {}", p.name().to_lowercase()) }));
+        }
+        if let Some(b) = self.beam {
+            v.push((Part::Beam, b.name().to_string()));
         }
         v
     }
@@ -572,6 +756,9 @@ impl SuperOverride {
                 rich: false,
             };
             paint(d, f, &want, out);
+            for (c, v) in self.extras(d, i, beats) {
+                out[f.slot(c)] = v;
+            }
         }
         if let Some(dance) = self.dance {
             let movers: Vec<u32> = ids.into_iter().filter(|id| show.fixture(*id).is_some_and(|f| moves(show.def_of(f)))).collect();
@@ -607,6 +794,151 @@ impl SuperOverride {
             }
         }
     }
+}
+
+impl SuperOverride {
+    /// The gobo, prism and beam size of light `d` (the `i`-th taking part), `beats` into the patterns: (channel, value).
+    fn extras(&self, d: &FixtureDef, i: usize, beats: f64) -> Vec<(usize, u8)> {
+        let mut sets = Vec::new();
+        let beats = beats.max(0.0);
+        // gobos: heads and scanners only (a PAR's "gobo" wheel is its programs, a laser's its patterns)
+        if self.gobos() && moves(d) {
+            let slots = gobo_slots(d);
+            if let (Some(w), false) = (d.gobo_wheels.first(), slots.is_empty()) {
+                let bar = (beats / GOBO_BEATS).floor() as usize;
+                let n = slots.len();
+                let k = match (self.gobo_fx, self.gobo) {
+                    (Some(GoboFx::Change), _) => slots[bar % n],
+                    (Some(GoboFx::Mixed), _) => slots[(bar + i) % n],
+                    (None, Some(g)) => slots[(g as usize).saturating_sub(1) % n],
+                    (None, None) => slots[0],
+                };
+                let value = match self.gobo_move {
+                    Some(GoboMove::Shake) => extras::gobo_shake(d, k).unwrap_or(w.slots[k].value),
+                    _ => w.slots[k].value,
+                };
+                sets.push((w.channel, value));
+                if self.gobo_move == Some(GoboMove::Spin) {
+                    sets.extend(extras::gobo_spin(d));
+                }
+            }
+        }
+        if let Some(p) = self.prism.and_then(|fx| extras::prism(d).map(|p| (fx, p))) {
+            let (fx, p) = p;
+            sets.extend(match fx {
+                PrismFx::In => p.on,
+                PrismFx::Turning if !p.spin.is_empty() => p.spin,
+                PrismFx::Turning => p.on,
+                // in for two beats, out for two
+                PrismFx::InAndOut if (beats / 2.0).floor() as u64 % 2 == 0 => p.on,
+                PrismFx::InAndOut => p.off,
+            });
+        }
+        if let Some(b) = self.beam {
+            let zoom = extras::zoom(d);
+            let frost = extras::frost(d);
+            let iris = extras::iris_tight(d);
+            let rest = |c: usize| (c, d.channels[c].default);
+            match b {
+                BeamFx::Tight => {
+                    sets.extend(zoom.map(|(c, narrow, _)| (c, narrow)));
+                    sets.extend(iris);
+                    sets.extend(frost.map(|(c, _)| rest(c)));
+                }
+                BeamFx::Wide => {
+                    sets.extend(zoom.map(|(c, _, wide)| (c, wide)));
+                    sets.extend(frost);
+                    sets.extend(iris.map(|(c, _)| rest(c)));
+                }
+                BeamFx::Breathe => {
+                    // narrow → wide → narrow, smoothly
+                    let k = 0.5 - 0.5 * (beats / BREATHE_BEATS * std::f64::consts::TAU).cos();
+                    if let Some((c, narrow, wide)) = zoom {
+                        sets.push((c, lerp(narrow, wide, k as f32)));
+                    } else if let Some(c) = d.find(R::Zoom) {
+                        // no chart: which end is narrow doesn't matter for opening and closing
+                        sets.push((c, lerp(20, 235, k as f32)));
+                    } else if let Some((c, tight)) = iris {
+                        sets.push((c, lerp(tight, d.channels[c].default, k as f32)));
+                    }
+                }
+            }
+        }
+        sets
+    }
+}
+
+/// The gobos of a light's first gobo wheel (slot indices): not the open slot, nor slots that are effects ("shake",
+/// "rotation", "auto change", "gobo shift") or a label picture ("Misc Text Static" marks where a section starts), each
+/// picture once.
+pub fn gobo_slots(d: &FixtureDef) -> Vec<usize> {
+    let Some(w) = d.gobo_wheels.first() else { return Vec::new() };
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for (k, s) in w.slots.iter().enumerate() {
+        let name = s.name();
+        let gobo = match s.gobo {
+            Some(g) => g.shape != crate::fixture::GoboShape::Open,
+            None => !is_open_slot(&name, true) && !is_wheel_effect(&name) && !["open", "shift", "static", "misc text"].iter().any(|w| name.to_lowercase().contains(w)),
+        };
+        let key = if s.image.trim().is_empty() { name.to_lowercase() } else { s.image.to_lowercase() };
+        if gobo && !seen.contains(&key) {
+            seen.push(key);
+            out.push(k);
+        }
+    }
+    out
+}
+
+/// A gobo to offer: the `n`-th (from 1) of every head's wheel, shown as the first kind of head's own (`def` in the
+/// show's library, `slot` on its wheel), and how many of the lights taking part have that many gobos.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GoboChoice {
+    pub n: u8,
+    pub def: usize,
+    pub slot: usize,
+    pub name: String,
+    pub lights: usize,
+}
+
+/// The gobos to offer for lights `ids` (at most `MAX_GOBOS`).
+pub fn gobo_choices(show: &Show, ids: &[u32]) -> Vec<GoboChoice> {
+    let heads: Vec<(usize, &FixtureDef)> = ids.iter().filter_map(|id| show.fixture(*id)).map(|f| (f.def, show.def_of(f))).filter(|(_, d)| has_gobos(d)).collect();
+    let most = heads.iter().map(|(_, d)| gobo_slots(d).len()).max().unwrap_or(0).min(MAX_GOBOS);
+    (1..=most)
+        .filter_map(|n| {
+            let (def, d) = heads.iter().find(|(_, d)| gobo_slots(d).len() >= n)?;
+            let slot = gobo_slots(d)[n - 1];
+            let lights = heads.iter().filter(|(_, d)| gobo_slots(d).len() >= n).count();
+            Some(GoboChoice { n: n as u8, def: *def, slot, name: d.gobo_wheels[0].slots[slot].name().to_string(), lights })
+        })
+        .collect()
+}
+
+/// The light takes a gobo from the super overrides: a moving head or scanner with a gobo wheel.
+pub fn has_gobos(d: &FixtureDef) -> bool {
+    moves(d) && !gobo_slots(d).is_empty()
+}
+
+/// Its chart has a shake for at least one of its gobos.
+pub fn can_shake(d: &FixtureDef) -> bool {
+    has_gobos(d) && gobo_slots(d).into_iter().any(|k| extras::gobo_shake(d, k).is_some())
+}
+
+/// It can turn its gobo.
+pub fn can_spin(d: &FixtureDef) -> bool {
+    has_gobos(d) && extras::gobo_spin(d).is_some()
+}
+
+/// It has a prism (`turning`: one that turns).
+pub fn has_prism(d: &FixtureDef, turning: bool) -> bool {
+    extras::prism(d).is_some_and(|p| !turning || !p.spin.is_empty())
+}
+
+/// Its beam can be made tighter or wider: a zoom (breathing; tight / wide when the chart says which end is which),
+/// frost or an iris the chart explains.
+pub fn sizes_beam(d: &FixtureDef) -> bool {
+    d.find(R::Zoom).is_some() || extras::frost(d).is_some() || extras::iris_tight(d).is_some()
 }
 
 /// The strobe in step `t` seconds after it started, at `hz` flashes a second: on (a short flash) or off.
@@ -1191,6 +1523,113 @@ mod tests {
         }
         let (lo, hi) = (*pans.iter().min().unwrap(), *pans.iter().max().unwrap());
         assert!(lo == 0 && hi >= 127, "{lo}..{hi}");
+    }
+
+    /// A head with a gobo wheel (open, three gobos, shaking ones), gobo rotation, a prism that turns, zoom and frost.
+    fn spot() -> FixtureDef {
+        let ranges = |c: &mut ChannelDef, r: &[(u8, u8, &str)]| c.ranges = r.iter().map(|(a, b, l)| ChannelRange::new(*a, *b, l)).collect();
+        let mut gobo = ch("Gobo", R::Gobo1);
+        ranges(&mut gobo, &[(0, 7, "Open"), (8, 15, "Gobo 1"), (16, 23, "Gobo 2"), (24, 31, "Gobo 3"), (64, 71, "Gobo 1 shake"), (72, 79, "Gobo 2 shake"), (80, 87, "Gobo 3 shake")]);
+        let mut rot = ch("Gobo rotation", R::GoboRot1);
+        ranges(&mut rot, &[(0, 0, "Stop"), (1, 127, "Rotation clockwise slow to fast"), (128, 255, "Rotation anticlockwise slow to fast")]);
+        let mut prism = ch("Prism", R::Prism);
+        ranges(&mut prism, &[(0, 7, "Out"), (8, 127, "Prism in"), (128, 255, "Prism rotation slow to fast")]);
+        let mut zoom = ch("Zoom", R::Zoom);
+        ranges(&mut zoom, &[(0, 255, "Zoom narrow to wide")]);
+        let mut frost = ch("Frost", R::Frost);
+        ranges(&mut frost, &[(0, 9, "Off"), (10, 255, "Frost")]);
+        FixtureDef {
+            model: "Spot".into(),
+            channels: vec![ch("Pan", R::Pan), ch("Tilt", R::Tilt), ch("Dimmer", R::Intensity), gobo, rot, prism, zoom, frost],
+            gobo_wheels: vec![Wheel { channel: 3, slots: vec![WheelSlot::new(3, "Open"), WheelSlot::new(11, "Gobo 1"), WheelSlot::new(19, "Gobo 2"), WheelSlot::new(27, "Gobo 3")] }],
+            intensity_range: (0, 255),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn gobos_prisms_and_beams_on_every_head() {
+        let mut show = Show::default();
+        let (s, p) = (show.add_def(spot()), show.add_def(par()));
+        let spots = show.patch_fixtures(s, 2, 0, Some(1));
+        show.patch_fixtures(p, 1, 0, Some(21));
+        let mut e = Engine::new(show);
+        let d = spot();
+        assert_eq!(gobo_slots(&d), vec![1, 2, 3], "the open slot isn't a gobo");
+        // a library wheel: a label picture where it starts, the gobos again shaking after a label, gobo shift effects
+        let mut lib = spot();
+        lib.gobo_wheels[0].slots = ["Generic\\Misc_Text_Static", "Acme\\Gobo_01", "Acme\\Gobo_02", "Generic\\Blank", "Generic\\Misc_Text_Shake", "Acme\\Gobo_02", "Acme\\Gobo_01", "Generic\\Misc_Gobo_Shift_S"]
+            .iter()
+            .enumerate()
+            .map(|(k, l)| WheelSlot { image: l.to_string(), ..WheelSlot::new(k as u8 * 10, l) })
+            .collect();
+        assert_eq!(gobo_slots(&lib), vec![1, 2], "{:?}", gobo_slots(&lib));
+        assert!(has_gobos(&d) && can_shake(&d) && can_spin(&d) && has_prism(&d, true) && sizes_beam(&d));
+        assert!(!has_gobos(&par()) && !has_prism(&par(), false) && !sizes_beam(&par()));
+        let all: Vec<u32> = e.show.patch.iter().map(|f| f.id).collect();
+        let offered = gobo_choices(&e.show, &all);
+        assert_eq!(offered.iter().map(|g| (g.n, g.slot, g.name.as_str(), g.lights)).collect::<Vec<_>>(), vec![(1, 1, "Gobo 1", 2), (2, 2, "Gobo 2", 2), (3, 3, "Gobo 3", 2)]);
+        // the second gobo in both heads; a wheel with fewer starts again
+        e.super_override.set_gobo(Some(2));
+        let o = run(&mut e, 0.02);
+        assert_eq!((o[3], o[11]), (19, 19));
+        assert!(e.super_override.active() && e.super_override.parts().iter().any(|p| p.1 == "Gobo 2"));
+        e.super_override.set_gobo(Some(5));
+        assert_eq!(run(&mut e, 0.02)[3], 19, "gobo 5 of 3 = gobo 2");
+        // shaking: its shake range; turning: the rotation channel
+        e.super_override.gobo_move = Some(GoboMove::Shake);
+        assert_eq!(run(&mut e, 0.02)[3], 76);
+        e.super_override.gobo_move = Some(GoboMove::Spin);
+        let o = run(&mut e, 0.02);
+        assert_eq!(o[3], 19);
+        assert!(o[4] > 0 && o[4] < 128, "turning slowly one way: {}", o[4]);
+        // changing every bar, all together; each a different one
+        e.super_override.gobo_move = None;
+        e.super_override.set_gobo_fx(Some(GoboFx::Change));
+        assert_eq!(e.super_override.gobo, None);
+        e.super_override.bpm = 60.0;
+        let first = run(&mut e, 0.02);
+        assert_eq!(first[3], first[11]);
+        let next = run(&mut e, 4.5);
+        assert_ne!(next[3], first[3], "the next gobo a bar later");
+        e.super_override.set_gobo_fx(Some(GoboFx::Mixed));
+        let o = run(&mut e, 0.02);
+        assert_ne!(o[3], o[11]);
+        // the prism in, turning, in and out on the beat
+        e.super_override.prism = Some(PrismFx::In);
+        assert_eq!(run(&mut e, 0.02)[5], 67);
+        e.super_override.prism = Some(PrismFx::Turning);
+        assert!(run(&mut e, 0.02)[5] >= 128);
+        e.super_override.prism = Some(PrismFx::InAndOut);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..8 {
+            seen.insert(run(&mut e, 1.0)[5]);
+        }
+        assert_eq!(seen.into_iter().collect::<Vec<_>>(), vec![3, 67], "out and in");
+        // beams: tight = zoomed in, wide = zoomed out with frost, breathing goes between
+        e.super_override.beam = Some(BeamFx::Tight);
+        let o = run(&mut e, 0.02);
+        assert!(o[6] < 50 && o[7] == 0, "{o:?}");
+        e.super_override.beam = Some(BeamFx::Wide);
+        let o = run(&mut e, 0.02);
+        assert!(o[6] > 200 && o[7] > 100);
+        e.super_override.beam = Some(BeamFx::Breathe);
+        let zooms: Vec<u8> = (0..16).map(|_| run(&mut e, 0.5)[6]).collect();
+        assert!(zooms.iter().min().unwrap() < &60 && zooms.iter().max().unwrap() > &190, "{zooms:?}");
+        // the PAR is left as it is (no gobo, no prism, no zoom); turning one thing off at a time
+        let words: Vec<Part> = e.super_override.parts().into_iter().map(|p| p.0).collect();
+        assert!(words.contains(&Part::Gobo) && words.contains(&Part::Prism) && words.contains(&Part::Beam));
+        e.super_override.stop(Part::Gobo);
+        assert!(!e.super_override.gobos());
+        e.release_super();
+        assert!(!e.super_override.active());
+        // over the web API's patch: picking a gobo stops gobos changing by themselves
+        e.super_override.set_gobo_fx(Some(GoboFx::Change));
+        e.super_override.patch(&serde_json::json!({"gobo": 3, "prism": "Turning", "beam": "Wide"})).unwrap();
+        assert_eq!((e.super_override.gobo, e.super_override.gobo_fx), (Some(3), None));
+        e.super_override.patch(&serde_json::json!({"gobo": 0})).unwrap();
+        assert_eq!(e.super_override.gobo, None, "gobo 0 = their own");
+        let _ = spots;
     }
 
     #[test]

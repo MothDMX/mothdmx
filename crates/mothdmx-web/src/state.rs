@@ -171,9 +171,25 @@ pub fn snapshot(e: &Engine, out_name: &str, out: &OutputStatus, sound_device: Op
         "light_fx": mothdmx_core::super_override::LightFx::ALL.iter().map(|f| json!({"id": f, "name": f.name(), "tip": f.tip()})).collect::<Vec<_>>(),
         "colour_fx": mothdmx_core::super_override::ColourFx::ALL.iter().map(|f| json!({"id": f, "name": f.name(), "tip": f.tip(), "two": f.two_colours()})).collect::<Vec<_>>(),
         "dances": mothdmx_core::super_override::Dance::ALL.iter().map(|f| json!({"id": f, "name": f.name(), "tip": f.tip()})).collect::<Vec<_>>(),
+        // gobos (the n-th of every head's wheel; `pic`: /api/gobo/<type>/<slot>), prisms, beam sizes
+        "gobos": mothdmx_core::super_override::gobo_choices(&e.show, &lights)
+            .into_iter()
+            .map(|g| json!({"n": g.n, "name": g.name, "lights": g.lights, "pic": format!("/api/gobo/{}/{}", g.def, g.slot)}))
+            .collect::<Vec<_>>(),
+        "gobo_fx": mothdmx_core::super_override::GoboFx::ALL.iter().map(|f| json!({"id": f, "name": f.name(), "tip": f.tip()})).collect::<Vec<_>>(),
+        "gobo_moves": mothdmx_core::super_override::GoboMove::ALL.iter().map(|f| json!({"id": f, "name": f.name(), "tip": f.tip()})).collect::<Vec<_>>(),
+        "prisms": mothdmx_core::super_override::PrismFx::ALL.iter().map(|f| json!({"id": f, "name": f.name(), "tip": f.tip()})).collect::<Vec<_>>(),
+        "beams": mothdmx_core::super_override::BeamFx::ALL.iter().map(|f| json!({"id": f, "name": f.name(), "tip": f.tip()})).collect::<Vec<_>>(),
         "lights": lights.len(),
         "colour_lights": count(mothdmx_core::super_override::has_colour),
         "movers": count(mothdmx_core::super_override::moves),
+        "gobo_lights": count(mothdmx_core::super_override::has_gobos),
+        "shake_lights": count(mothdmx_core::super_override::can_shake),
+        "spin_lights": count(mothdmx_core::super_override::can_spin),
+        "prism_lights": count(|d| mothdmx_core::super_override::has_prism(d, false)),
+        "turning_prisms": count(|d| mothdmx_core::super_override::has_prism(d, true)),
+        "beam_lights": count(mothdmx_core::super_override::sizes_beam),
+        "fog_machine": e.show.patch.iter().any(|f| e.show.def_of(f).find(mothdmx_core::fixture::ChannelRole::Fog).is_some()),
     });
     json!({
         "super": super_override,

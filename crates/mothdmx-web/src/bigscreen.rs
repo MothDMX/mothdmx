@@ -43,8 +43,8 @@ static VIEWERS: AtomicUsize = AtomicUsize::new(0);
 /// where the fixture library's pictures are and draws the drawn gobos the same way as its 3D stage).
 pub type GoboPictures = Arc<dyn Fn(&WheelSlot) -> Option<Vec<u8>> + Send + Sync>;
 static GOBO_PICTURES: OnceLock<GoboPictures> = OnceLock::new();
-/// The pictures made so far (by the slot as JSON), as data: URLs.
-static GOBO_CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+/// The pictures made so far (by the slot as JSON).
+static GOBO_CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<Vec<u8>>>>>> = OnceLock::new();
 
 pub fn set_gobo_pictures(f: GoboPictures) {
     let _ = GOBO_PICTURES.set(f);
@@ -266,15 +266,19 @@ fn gobo_table(e: &Engine) -> Vec<(usize, usize, WheelSlot, bool)> {
 /// A slot's picture as a data: URL (None: no picture, the beam is drawn round). Never a file path from the page: the
 /// slot comes from the show, and the picture is made again from it.
 fn gobo_url(slot: &WheelSlot) -> Option<String> {
+    gobo_png(slot).map(|p| format!("data:image/png;base64,{}", base64(&p)))
+}
+
+/// A slot's picture as a grey PNG, made once and kept (None: no picture).
+pub(crate) fn gobo_png(slot: &WheelSlot) -> Option<Arc<Vec<u8>>> {
     let key = serde_json::to_string(slot).ok()?;
     let cache = GOBO_CACHE.get_or_init(Default::default);
     if let Some(v) = cache.lock().unwrap().get(&key) {
         return v.clone();
     }
-    let png = GOBO_PICTURES.get().and_then(|f| f(slot));
-    let url = png.map(|p| format!("data:image/png;base64,{}", base64(&p)));
-    cache.lock().unwrap().insert(key, url.clone());
-    url
+    let png = GOBO_PICTURES.get().and_then(|f| f(slot)).map(Arc::new);
+    cache.lock().unwrap().insert(key, png.clone());
+    png
 }
 
 fn base64(data: &[u8]) -> String {

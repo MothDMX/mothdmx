@@ -495,7 +495,8 @@ async fn api_index() -> Json<Value> {
             "/api/autodj/listen": "{source: auto|computer|mic, device?} – what it listens to",
             "/api/autodj/role": "{id, role: Ceiling|Table|Wall|Out|null} – what a light does (null: worked out from the light)",
             "/api/autodj": "partial Auto DJ settings, e.g. {style:\"Club\", wild:200, strobe:\"Never\", when_quiet:\"Off\", when_talk:\"Calm\", use_ai:true}, {music:\"DrumAndBass\"} (the show keeps to that music's tempo: autodj.musics), {music_bpm:174} (exactly that tempo; null: follow the beat)",
-            "/api/super": "partial super override settings (every light at once, above everything), e.g. {strobe:true, strobe_hz:8}, {level:255}, {light_fx:\"Chase\"}, {dance:\"Circle\"}, {skip:[ids]}",
+            "/api/super": "partial super override settings (every light at once, above everything), e.g. {strobe:true, strobe_hz:8}, {level:255}, {light_fx:\"Chase\"}, {dance:\"Circle\"}, {gobo:2}, {gobo_fx:\"Change\"|\"Mixed\"}, {gobo_move:\"Shake\"|\"Spin\"}, {prism:\"In\"|\"Turning\"|\"InAndOut\"}, {beam:\"Tight\"|\"Wide\"|\"Breathe\"}, {skip:[ids]}",
+            "/api/gobo/{fixture type}/{slot}": "a gobo's picture (grey PNG, light where the beam goes through)",
             "/api/super/colour": "{rgb:[r,g,b] | null} or {hex} – one colour on every light (null = their own)",
             "/api/super/colours": "{fx: \"Rainbow\"|\"RainbowWave\"|\"Swap\"|\"Chase\"|\"Random\"|null} – colours that move",
             "/api/super/bpm": "{value 20-300} – speed of the patterns, keeping the beat",
@@ -596,6 +597,19 @@ async fn api_get(State(ctx): State<Ctx>, Path(rest): Path<String>, axum::extract
                 },
             };
             ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=3600")], png).into_response()
+        }
+        // a gobo's picture (img src: the PIN goes in ?pin=), from the slot in the show, never a path from the page
+        ["gobo", def, slot] => {
+            let found = {
+                let e = ctx.engine.lock().unwrap();
+                let (d, k) = (def.parse::<usize>().ok(), slot.parse::<usize>().ok());
+                d.zip(k).and_then(|(d, k)| e.show.library.get(d)?.gobo_wheels.first()?.slots.get(k).cloned())
+            };
+            let Some(slot) = found else { return StatusCode::NOT_FOUND.into_response() };
+            match tokio::task::spawn_blocking(move || bigscreen::gobo_png(&slot)).await.ok().flatten() {
+                Some(png) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=3600")], png.as_ref().clone()).into_response(),
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
         }
         ["room"] => Json(room::state(&ctx.engine.lock().unwrap())).into_response(),
         ["autodj", "wave"] => Json(dj::wave(&ctx.engine.lock().unwrap(), query.get("after").and_then(|v| v.parse().ok()))).into_response(),
@@ -826,7 +840,13 @@ pub fn apply(ctx: &Ctx, path: &str, b: &Value) -> Result<Value, String> {
         ["speed"] => e.master_speed = byte(b, "value")?,
         ["tap"] => e.tap(),
         ["go"] => e.manual_trigger(),
-        ["super"] => e.super_override.patch(b)?,
+        ["super"] => {
+            e.super_override.patch(b)?;
+            // a gobo, prism or beam size shows nothing on dark heads: when nothing plays, every light comes on too
+            let shows = ["gobo", "gobo_fx", "gobo_move", "prism", "beam"].iter().any(|k| b.get(*k).is_some_and(|v| !v.is_null()));
+            let lit = shows && e.super_light_up();
+            return Ok(json!({"ok": true, "all_on": lit}));
+        }
         ["super", "release"] => e.release_super(),
         ["super", "tap"] => {
             let now = e.clock();
@@ -1558,7 +1578,24 @@ mod tests {
         assert!(apply(&c, "super/colour", &json!({"hex": "green"})).is_err());
         apply(&c, "blackout", &json!({"on": true})).unwrap();
         apply(&c, "super/release", &json!({})).unwrap();
-        let e = c.engine.lock().unwrap();
-        assert!(!e.super_on());
+        {
+            let e = c.engine.lock().unwrap();
+            assert!(!e.super_on());
+        }
+        // gobos, prism and beam over the API: on a rig of PARs nothing offers them, but the settings take
+        let v = build_state(&c);
+        assert_eq!((v["super"]["gobo_lights"].as_u64(), v["super"]["prism_lights"].as_u64()), (Some(0), Some(0)));
+        assert_eq!(v["super"]["beams"].as_array().map(|b| b.len()), Some(3));
+        let r = apply(&c, "super", &json!({"gobo": 2, "prism": "Turning", "beam": "Breathe"})).unwrap();
+        assert_eq!(r["all_on"], true, "nothing plays: the lights come on to show it");
+        apply(&c, "super", &json!({"gobo_fx": "Mixed", "gobo_move": "Shake"})).unwrap();
+        {
+            let e = c.engine.lock().unwrap();
+            let so = &e.super_override;
+            assert_eq!((so.gobo, so.gobo_fx, so.gobo_move), (None, Some(mothdmx_core::super_override::GoboFx::Mixed), Some(mothdmx_core::super_override::GoboMove::Shake)));
+        }
+        apply(&c, "super/stop", &json!({"part": "Gobo"})).unwrap();
+        assert!(!c.engine.lock().unwrap().super_override.gobos());
+        assert!(apply(&c, "super", &json!({"prism": "Sideways"})).is_err());
     }
 }
