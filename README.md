@@ -154,7 +154,8 @@ The phone remote's **Output** page shows every DMX channel as it is sent, so you
 
 Open the **3D stage** and drag each light to where it really is, left to right. That's all PARs need. For moving heads
 also say whether each one hangs or stands, and which way it faces: the Auto DJ then aims them at your dance floor
-and walls instead of guessing.
+and walls instead of guessing. A head close to a wall? Tell it so, and it never shines at that wall: see
+[Where moving heads may point](#where-moving-heads-may-point).
 
 **6. Press Start**
 
@@ -349,6 +350,48 @@ speed and snap to the beat. Several shows can play at once.
 25 movement patterns (or draw your own), spread over your heads, mirrored, stretched and turned, then saved as a
 scene. **Keep-out areas** make sure a head never points somewhere it shouldn't (a window, a mirror, people's eyes),
 whatever is playing.
+
+### Where moving heads may point
+
+A moving head can turn almost all the way round, and by itself it doesn't know there's a wall 30 cm behind it, a window
+beside it or a sofa full of people under it. Tell MothDMX once and **nothing** points there again: not the Auto DJ, a
+scene, a show, a button or your own hand on the controls. The head stops at the edge and turns back.
+
+<p align="center">
+  <img src="docs/images/heads-by-a-wall.webp" alt="Animation, two views of the same sweep by two hanging heads at the back wall. Left, standing free: the beams run up the wall behind them. Right, set as up against the back wall: the beams stop under the heads and go back out over the floor">
+  <br><sub>The same front-to-back sweep twice. Left: the heads don't know about the wall. Right: <i>up against the back wall</i>.</sub>
+</p>
+
+**A head by a wall** (the usual case: heads on a bar or a shelf along one side of the room)
+
+- **3D stage**: right-click the head and choose **Up against the back wall** (or left, right, front; the nearest wall is
+  first in the list). *Stands free* takes it off again.
+- **Phone remote → Room**: tap the heads, then the wall under *Up against a wall (it never shines at it)*.
+
+<p align="center">
+  <img src="docs/images/room-walls.png" width="760" alt="The web remote's Room screen: the room from above with two heads picked at the back wall, and the buttons back wall, left wall, right wall, front wall with back wall switched on">
+  <br><sub>The Room screen on the web remote: two heads picked, <i>back wall</i> switched on.</sub>
+</p>
+
+A head in a corner can be up against two walls. The Auto DJ reads the same setting when it designs looks: a head by
+the back wall plays to the dance floor and the wall opposite, a head that stands free shines all round. The Move card
+of the Fixture control panel shows the walls a head is up against, and its pad shows the part it can't reach in red.
+
+**Anywhere else it must not point** (a window, a mirror, the neighbours, people's eyes at the bar)
+
+On the **Moves** tab, pick the heads, press **Keep-out areas**, hold the mouse down and draw round the area on the
+pad. Draw as many as you like; each head keeps its own. The 3D stage shades a picked head's areas on the walls and
+floor, so you can see what you fenced off.
+
+**So that "left" really is left**
+
+These only work when MothDMX knows which way each head faces. Do it once per head:
+
+- **Line up my heads** (phone remote → Room) lights one head at a time and asks you to point it at the front wall, the
+  back wall and the right wall. From that it works out the head's front, whether it's mirrored and how far it turns.
+- Or by hand on the Move card of the Fixture control panel: **On the floor** / **Hanging**, drag the dot until the
+  head points at the front wall and press **This is the front**, then **Swap left ↔ right** if it goes the wrong way.
+- A head that turns less than the usual 540° / 270°: Move card → **How far it moves → Check…**.
 
 ### Super Overrides
 
