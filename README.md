@@ -28,7 +28,8 @@ Nothing to install and nothing to compile: the Windows program is ready to run.
    the computer (Spotify, YouTube, anything). **Show on a big screen** shows the show in 3D.
 4. **Your own lights**: plug in your DMX interface (don't have one? see [DMX hardware](#dmx-hardware)) and pick it in
    **Setup → DMX interface…**. Then **Add lights**: choose your light, how many and the first DMX address, and set
-   the same address on the light itself. Light not in the list? **Make a fixture** walks you through it.
+   the same address on the light itself. Light not in the list? **Make a fixture** walks you through it. The
+   [quick start](#quick-start-a-few-lights-and-an-open-dmx-cable) below takes you from the box to a show.
 5. **Phone remote**: the **Phone remote** button shows a QR code; scan it with a phone on the same Wi-Fi.
 
 No fixture files come with MothDMX: it reads them from a `Fixtures` folder next to `mothdmx.exe`, or a FreeStyler-style
@@ -54,6 +55,7 @@ apps keep working.
 
 - [How to use it (Windows)](#how-to-use-it-windows)
 - [Highlights](#highlights)
+- [Quick start: a few lights and an Open DMX cable](#quick-start-a-few-lights-and-an-open-dmx-cable)
 - [The Auto DJ](#the-auto-dj)
 - [The big screen: your show in 3D](#the-big-screen-your-show-in-3d)
 - [The web remote](#the-web-remote)
@@ -61,7 +63,7 @@ apps keep working.
 - [Getting started](#getting-started)
 - [DMX hardware](#dmx-hardware)
 - [Remote control and APIs](#remote-control-and-apis)
-- [AI and privacy](#ai-and-privacy)
+- [AI: what it adds, setting it up, privacy](#ai-and-privacy)
 - [Building from source](#building-from-source)
 - [For developers](#for-developers)
 - [Licence](#licence)
@@ -78,7 +80,80 @@ apps keep working.
 | 🎛️ **One control panel** | Brightness, colour, effects, movement, beam, gobos and programs for whatever lights you pick, with greyed-out controls that tell you why. |
 | 🎬 **Shows** | Drag scenes onto tracks like in music software: fades, speed, repeats, snap to the beat. |
 | 🧙 **Fixture Creator** | Light not in the library? A step-by-step wizard (with an optional AI helper) tests each channel with you and builds the fixture. |
+| 🤖 **AI, if you want it** | With your own key (or a model on your own computer) the AI plans the lights for each song, designs looks for your room, makes a party theme from a few words and helps you add a light from its manual. Everything works without it. [More](#ai-and-privacy). |
 | 🌗 **Light, dark and show mode** | Show mode turns the whole window dim red, so it doesn't spoil your eyes (or the room) in the dark. |
+
+## Quick start: a few lights and an Open DMX cable
+
+The smallest rig that makes a real show: a computer, one USB DMX cable and a few lights. Here it is with four LED PARs;
+moving heads, lasers and fog machines are added the same way. About 15 minutes.
+
+**What you need**
+
+- A Windows computer with [MothDMX](#how-to-use-it-windows) on it.
+- An **Enttec Open DMX USB** (or another FT232R USB DMX cable). Its DMX end is 5-pin, most lights are 3-pin, so add a
+  **5-pin to 3-pin adapter** (5-pin male to 3-pin female). More in [DMX hardware](#dmx-hardware).
+- Your lights, and one **3-pin DMX cable** per light.
+
+**1. Plug it together**
+
+DMX is one line that goes from light to light:
+
+```text
+computer ── USB ── Open DMX ── adapter ── DMX IN [light 1] DMX OUT ── DMX IN [light 2] DMX OUT ── ... [light 4]
+```
+
+Always from a light's **DMX OUT** to the next light's **DMX IN**. The last light's DMX OUT stays empty.
+
+**2. Tell MothDMX about the cable**
+
+Plug the Open DMX into a USB port (Windows installs its FTDI driver by itself the first time) and pick **Setup → DMX
+interface… → Enttec Open DMX USB**. The top of the window shows the DMX output and whether it is sending. If MothDMX
+says `ftd2xx.dll` isn't available, install FTDI's D2XX driver from [ftdichip.com](https://ftdichip.com/drivers/d2xx-drivers/)
+and plug the cable in again.
+
+**3. Add your lights**
+
+Click **Add lights**, type the brand or model ("par", "spot", "Stairville"), pick your light and say how many you
+have. Leave **Pick free DMX addresses for me** on: every light gets its own channels, and MothDMX tells you what to set
+on each one. Four 8-channel PARs come out like this:
+
+| Light | Set its DMX address to | It uses channels |
+|---|---|---|
+| PAR 1 | 1 | 1-8 |
+| PAR 2 | 9 | 9-16 |
+| PAR 3 | 17 | 17-24 |
+| PAR 4 | 25 | 25-32 |
+
+On the light, press **MENU** until the display shows `A001` or `d001` and change the number (older lights have DIP
+switches: MothDMX draws how to set them). If the light has more than one channel mode, set the one you picked (here
+8 channels).
+
+*Not in the list?* **Make a fixture** asks what each channel does, straight from the light's manual, and tests it with
+you. It takes a few minutes, and with [AI set up](#ai-and-privacy) the helper reads the channel chart for you.
+
+**4. Check that it works**
+
+On the **Lights** screen click a light, then **Full** or a colour in the Fixture control panel on the right. The real
+light should follow. If it doesn't:
+
+- Is the cable in the light's DMX **IN**, and does the top of the window say the DMX output is sending?
+- Does the address on the light match the one in MothDMX, and is it in the same channel mode?
+- Is the light in DMX mode? Many cheap lights start in sound or auto mode until they see DMX, some need it set in the
+  menu.
+- Two lights doing the same thing have the same address: give each its own.
+
+**5. Show MothDMX your room**
+
+Open the **3D stage** and drag each light to where it really is, left to right. That's all PARs need. For moving heads
+also say whether each one hangs or stands, and which way it faces: the Auto DJ then aims them at your dance floor
+and walls instead of guessing.
+
+**6. Press Start**
+
+Open the **Auto DJ**, press **Start Auto DJ** and play music on the computer. That's the show: on the beat, bigger on
+the drop, calm when the music stops. **Love it** / **Not this one** teach it your taste, **Phone remote** puts the
+controls on your phone, and **Show on a big screen** shows it in 3D on a TV.
 
 ## The Auto DJ
 
@@ -392,16 +467,66 @@ Codes 232 (a tapped beat), 664 (pause) and 295 (picked lights in / out) drive th
 
 ## AI and privacy
 
-Everything in MothDMX works without AI and without internet. Without AI set up, the only thing it asks online is
-GitHub, for a new version (switch that off in **Update → Update settings…**). The AI features are optional and use
-**your own key** (OpenAI, OpenRouter, or any OpenAI-compatible server, including one on your own network):
+Everything in MothDMX works without AI and without internet: the Auto DJ listens, finds the beat and designs its looks
+on your computer. AI is an optional extra that knows things a listener can't (what song this is, what a "spooky
+graveyard" looks like, what channel 7 of your light does). It uses **your own key**, or a model running on your own
+computer.
 
+### What the AI adds
+
+| | |
+|---|---|
+| **A light plan for every song** | MothDMX reads what is playing (Spotify, a browser, any app with Windows media controls) or a song you type, and asks the AI from the **song's name** for its colours, its parts (intro, build, drop, breakdown) and 6-8 looks made for it. Plans are kept, so a song is only asked about once. |
+| **Fresh looks while it plays** | Every few minutes the AI designs a few new looks for what is playing now: the tempo, the energy, what has played already and what you voted for. |
+| **Looks for your room** | From the lights you have and where they are, once per set of lights: a crossing only your two heads can do, a chase round your walls. |
+| **A party theme from a few words** | "Ibiza sunset", "a unicorn birthday": colours, gobos, looks and moments for it. |
+| **The right tempo** | When the listener hears a song at half or double speed, the AI settles which it is. |
+| **Recognising songs from the sound** | For music from a microphone or a DJ mix, through AudD or speech-to-text. **Off by default**, because it sends sound away. |
+| **Adding a light from its manual** | The Fixture Creator's helper reads a channel chart you paste (or a photo of it), fills in the whole fixture, tests the channels with you and marks what it guessed. |
+| **Gobo pictures** | Describe a gobo ("a snowflake") and get a picture for the wheel and the 3D views. Needs an OpenAI key. |
+
+### Setting it up
+
+It takes about two minutes, in **Setup → AI Settings…**:
+
+1. **Choose a service**:
+   - **OpenAI**: an API key from [platform.openai.com/api-keys](https://platform.openai.com/api-keys); the account
+     needs some credit. (An API key is not the same as a ChatGPT subscription.)
+   - **OpenRouter**: one key for hundreds of models from many makers, some of them free:
+     [openrouter.ai/keys](https://openrouter.ai/keys).
+   - **Other (OpenAI-compatible)**: a model on your own computer or network with LM Studio (`http://localhost:1234/v1`)
+     or Ollama (`http://localhost:11434/v1`), or any server that speaks the OpenAI API. Nothing leaves your network
+     and it costs nothing.
+2. **Paste the key** and press **Test connection**. MothDMX checks it and fetches the list of models.
+3. **Pick a model.** It has to support tools (function calling); MothDMX only lists the ones that do. A small, cheap
+   model is quick and good enough. Models that can read pictures can also read a photo of a DMX chart.
+4. *Optional:* paste an **AudD** token to recognise songs from the sound, then switch recognising on in the
+   Auto DJ.
+
+That's it: the next song the Auto DJ plays gets a plan, and its **AI at work** card says what the AI is doing.
+
+### What it costs, and how to see it
+
+The service you choose charges you, not MothDMX, and the questions are small: one per song, one for new looks every
+few minutes while music plays. Nothing is asked while the Auto DJ is stopped. You can always see exactly what was
+used:
+
+- **AI at work** (Auto DJ screen): what the AI is doing now, why this look was chosen, and each step with its tokens,
+  time and what was sent.
+- **AI log** (AI Settings): every call this session, with tokens, the cost when the service gives it, and the exact
+  text sent and received.
+- An **AI** chip at the top of the window lights up whenever the AI is working.
+
+### Privacy
+
+- Without AI set up, the only thing MothDMX asks online is GitHub, for a new version (switch that off in **Update →
+  Update settings…**).
 - **Song plans and live looks** send the song's name, its tempo and energy, and a description of your lights, **never
   the sound**.
 - **Recognising songs** sends about 12 seconds of sound to AudD or a speech-to-text service. It is **off by default**,
   and the screen says what was sent each time.
 - **API keys are encrypted** in your location file (Windows DPAPI for your Windows user; AES-GCM with a private key
-  file elsewhere) and are never returned by the web API.
+  file elsewhere), are never returned by the web API and never go into a shared `.mothsetup` file.
 - Every AI feature sticks to its job: pasted text and file names are treated as data, and off-topic requests are
   refused.
 
