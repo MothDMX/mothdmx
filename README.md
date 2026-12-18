@@ -36,8 +36,8 @@ No fixture files come with MothDMX: it reads them from a `Fixtures` folder next 
 library installed in `C:\FreeStyler\Fixtures`. On Linux, [build it from source](#building-from-source).
 
 <p align="center">
-  <img src="docs/images/bigscreen-web.jpg" alt="The Auto DJ on the big screen: a 3D room with moving-head beams, the tempo, what it hears and the last minute of music">
-  <br><sub>The Auto DJ playing a party on the big screen: every beam you see is what your real lights are doing right now.</sub>
+  <img src="docs/images/lights-moving.webp" alt="Animation: a 3D room where six hanging moving heads sweep coloured beams with gobos across the dance floor while wall lights chase colours, during the look called Vortex">
+  <br><sub>The Auto DJ playing a party, seen in 3D: every beam you see is what your real lights are doing right now.</sub>
 </p>
 
 ---
@@ -143,6 +143,13 @@ light should follow. If it doesn't:
   menu.
 - Two lights doing the same thing have the same address: give each its own.
 
+The phone remote's **Output** page shows every DMX channel as it is sent, so you can see what a light is being told:
+
+<p align="center">
+  <img src="docs/images/dmx-output.gif" width="760" alt="Animation of the web remote's Output page: a grid of DMX channels 1 to 112 whose values change live while a show plays">
+  <br><sub>Live DMX: eight channels per moving head (shutter, dimmer, colour, gobo, pan and tilt), four per wash.</sub>
+</p>
+
 **5. Show MothDMX your room**
 
 Open the **3D stage** and drag each light to where it really is, left to right. That's all PARs need. For moving heads
@@ -185,6 +192,11 @@ One button. The Auto DJ listens and plays every light you have, the way a lighti
 - Uses everything your lights have: gobos (shaking, turning), prisms, zoom, frost, iris, split colour-wheel slots,
   white / amber / UV LEDs mixed into the colour, lasers, and fog, haze, foam, snow or bubble machines on the big
   moments.
+
+<p align="center">
+  <img src="docs/images/autodj-drop.webp" alt="Animation of the big screen through a drop: the build-up closes in, Get ready leaves one white beam in a dark room, the room flashes white on the drop, then a new look starts">
+  <br><sub>Ten seconds of a song: build-up, <i>Get ready</i>, the drop, and the new look after it. (Strobe is off here; the drop can strobe if you allow it.)</sub>
+</p>
 
 **Party themes**
 - Pick a theme and the whole show keeps to it while it still follows the music: **Halloween** (flickering lights,
@@ -230,6 +242,10 @@ You can also tap the beat, halve or double the speed, pick a style (Party, Club,
 how much strobe, whose colours, and what each light does.
 
 ## The big screen: your show in 3D
+
+<p align="center">
+  <img src="docs/images/bigscreen-web.jpg" alt="The Auto DJ on the big screen: a 3D room with moving-head beams, the tempo, what it hears and the last minute of music">
+</p>
 
 <p align="center">
   <img src="docs/images/bigscreen-cameras.jpg" alt="Four views of the same show: from the back, from the dance floor, from the side and from above">
